@@ -1,16 +1,86 @@
-<?xml version="1.0" encoding="utf-8"?>
-<Application
-    x:Class="TouchDroid.App"
+<Application x:Class="TouchDroid.App"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:local="using:TouchDroid">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
-                <!-- Other merged dictionaries here -->
             </ResourceDictionary.MergedDictionaries>
-            <!-- Other app resources here -->
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="TDSurface" Color="#f6f9f5" />
+                    <SolidColorBrush x:Key="TDRail" Color="#e8efea" />
+                    <SolidColorBrush x:Key="TDCard" Color="#ffffff" />
+                    <SolidColorBrush x:Key="TDInk" Color="#141e1b" />
+                    <SolidColorBrush x:Key="TDMuted" Color="#43534d" />
+                    <SolidColorBrush x:Key="TDAccent" Color="#006b52" />
+                    <SolidColorBrush x:Key="TDOnAccent" Color="#ffffff" />
+                    <SolidColorBrush x:Key="TDMint" Color="#b3f1d8" />
+                    <SolidColorBrush x:Key="TDDeep" Color="#004231" />
+                    <SolidColorBrush x:Key="TDSoft" Color="#d4e8de" />
+                    <SolidColorBrush x:Key="TDRule" Color="#c8d2ca" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Default">
+                    <SolidColorBrush x:Key="TDSurface" Color="#101714" />
+                    <SolidColorBrush x:Key="TDRail" Color="#1d2723" />
+                    <SolidColorBrush x:Key="TDCard" Color="#28342f" />
+                    <SolidColorBrush x:Key="TDInk" Color="#e2ede6" />
+                    <SolidColorBrush x:Key="TDMuted" Color="#bbc9c1" />
+                    <SolidColorBrush x:Key="TDAccent" Color="#7bdab5" />
+                    <SolidColorBrush x:Key="TDOnAccent" Color="#003827" />
+                    <SolidColorBrush x:Key="TDMint" Color="#094e40" />
+                    <SolidColorBrush x:Key="TDDeep" Color="#adf5d7" />
+                    <SolidColorBrush x:Key="TDSoft" Color="#334d43" />
+                    <SolidColorBrush x:Key="TDRule" Color="#38433d" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast">
+                    <SolidColorBrush x:Key="TDSurface" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="TDRail" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="TDCard" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="TDInk" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="TDMuted" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="TDAccent" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="TDOnAccent" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="TDMint" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="TDDeep" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="TDSoft" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="TDRule" Color="{ThemeResource SystemColorWindowTextColor}" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+            <Style x:Key="Detail" TargetType="TextBlock">
+                <Setter Property="Foreground" Value="{ThemeResource TDMuted}" />
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+            </Style>
+            <Style x:Key="Heading" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="18" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Margin" Value="3,0" />
+            </Style>
+            <Style x:Key="Tile" TargetType="Grid">
+                <Setter Property="Background" Value="{ThemeResource TDCard}" />
+                <Setter Property="CornerRadius" Value="16" />
+                <Setter Property="Padding" Value="18,16" />
+                <Setter Property="ColumnSpacing" Value="14" />
+            </Style>
+            <Style x:Key="Pill" TargetType="Button">
+                <Setter Property="CornerRadius" Value="22" />
+                <Setter Property="Padding" Value="17,10" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Foreground" Value="{ThemeResource TDDeep}" />
+                <Setter Property="Background" Value="{ThemeResource TDSoft}" />
+            </Style>
+            <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource Pill}">
+                <Setter Property="Foreground" Value="{ThemeResource TDOnAccent}" />
+                <Setter Property="Background" Value="{ThemeResource TDAccent}" />
+            </Style>
+            <Style x:Key="Switch" TargetType="ToggleSwitch">
+                <Setter Property="OffContent" Value="" />
+                <Setter Property="OnContent" Value="" />
+                <Setter Property="MinWidth" Value="44" />
+                <Setter Property="Width" Value="44" />
+            </Style>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

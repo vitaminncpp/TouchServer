@@ -1,43 +1,50 @@
 #include "pch.h"
 #include "App.xaml.h"
 #include "MainWindow.xaml.h"
+#include <winrt/Microsoft.Windows.AppLifecycle.h>
 
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
+using Microsoft::Windows::AppLifecycle::AppInstance;
 
-// To learn more about WinUI, the WinUI project structure,
-// and more about our project templates, see: http://aka.ms/winui-project-info.
+namespace {
+    fire_and_forget redirect(AppInstance owner, Microsoft::Windows::AppLifecycle::AppActivationArguments args)
+    {
+        // Keep the STA pumping during activation. Never start a second receiver
+        // if the owner is in the middle of shutting down.
+        try {
+            AllowSetForegroundWindow(owner.ProcessId());
+            co_await owner.RedirectActivationToAsync(args);
+        } catch (hresult_error const&) {
+            OutputDebugStringW(L"TouchDroid: activation redirection failed.\n");
+        }
+        Application::Current().Exit();
+    }
+}
 
 namespace winrt::TouchDroid::implementation
 {
-    /// <summary>
-    /// Initializes the singleton application object.  This is the first line of authored code
-    /// executed, and as such is the logical equivalent of main() or WinMain().
-    /// </summary>
-    App::App()
-    {
-        // Xaml objects should not call InitializeComponent during construction.
-        // See https://github.com/microsoft/cppwinrt/tree/master/nuget#initializecomponent
+    App::App() = default;
 
-#if defined _DEBUG && !defined DISABLE_XAML_GENERATED_BREAK_ON_UNHANDLED_EXCEPTION
-        UnhandledException([](IInspectable const&, UnhandledExceptionEventArgs const& e)
-        {
-            if (IsDebuggerPresent())
-            {
-                auto errorMessage = e.Message();
-                __debugbreak();
-            }
+    void App::OnLaunched(LaunchActivatedEventArgs const&)
+    {
+        auto current = AppInstance::GetCurrent();
+        auto queue = Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread();
+        current.Activated([weak = get_weak(), queue](auto&&, auto&&) {
+            queue.TryEnqueue([weak] {
+                if (auto app = weak.get(); app && app->window)
+                    get_self<MainWindow>(app->window.as<TouchDroid::MainWindow>())->restore();
+            });
         });
-#endif
-    }
 
-    /// <summary>
-    /// Invoked when the application is launched.
-    /// </summary>
-    /// <param name="e">Details about the launch request and process.</param>
-    void App::OnLaunched([[maybe_unused]] LaunchActivatedEventArgs const& e)
-    {
-        window = make<MainWindow>();
-        window.Activate();
+        auto owner = AppInstance::FindOrRegisterForKey(L"TouchDroid.Receiver");
+        if (!owner.IsCurrent()) {
+            redirect(owner, current.GetActivatedEventArgs());
+            return;
+        }
+
+        auto main = make_self<MainWindow>();
+        window = main.as<Microsoft::UI::Xaml::Window>();
+        main->start();
     }
 }
