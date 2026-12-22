@@ -8,6 +8,10 @@ Build one Windows receiver per signed-in user and a foreground Android controlle
 | --- | --- |
 | [Desktop implementation plan](desktop-implementation-plan.md) | Windows phase checklists, dependencies, subtasks and completion evidence |
 | [Phase 01 build and test record](phase-01-build.md) | Prerequisites, build commands, adapter ownership and local verification evidence |
+| [Phase 02.1 transport qualification](phase-02-transport.md) | Windows QUIC and TLS test commands, dependency pins, results and unverified targets |
+| [Phase 02.2 enrollment and serialization](phase-02-enrollment.md) | PIN provider, QR scan cards, protobuf version pair and Windows results |
+| [Phase 03 desktop codec report](phase-03-codec.md) | Shared source revision, binary fixtures, consumer build and AC-06 results |
+| [Phase 04 host test record](phase-04-host.md) | WinUI simulation, session protection, tray, startup and test commands |
 | [High-level architecture](high-level-architecture.md) | Component diagram, proposed modules, ownership, concurrency, admission, dispatch and teardown |
 | [Technology stack, APIs and libraries](technology-stack.md) | Current project settings, proposed Windows and Android APIs, third-party candidates and compatibility risks |
 | [Product requirements](../specifications/product-specification.md) | Required behavior and permissions for both apps |
@@ -16,7 +20,7 @@ Build one Windows receiver per signed-in user and a foreground Android controlle
 
 ## Current project state
 
-The [desktop solution](../../TouchDroid.slnx) contains the WinUI application and MSIX packaging project. [App startup](../../TouchDroid/TouchDroid/App.xaml.cpp) activates an [empty main window](../../TouchDroid/TouchDroid/MainWindow.xaml). The application host, receiver and protocol library below are proposed work. The original TouchServer repository remains a behavioral reference. Do not ship its legacy listener alongside v1.
+The [desktop solution](../../TouchDroid.slnx) contains the WinUI application and MSIX packaging project. [App startup](../../TouchDroid/TouchDroid/App.xaml.cpp) redirects repeat activations to the [WinUI host](../../TouchDroid/TouchDroid/MainWindow.xaml). The [receiver simulation](../../native/receiver/src/host.cpp) exercises local controls, timeouts and lock handling without a live listener. The [portable codec](../../native/protocol/README.md) builds independently. Live transport and codec integration remain open. The original TouchServer repository remains a behavioral reference. Do not ship its legacy listener alongside v1.
 
 ## Implementation sequence
 
@@ -34,7 +38,7 @@ Start with a small Android-to-Windows connection test using a recording input ad
 ## Open implementation decisions
 
 - **Transport and signing.** The first candidate is ngtcp2 with BoringSSL. Confirm mutual TLS with Android Keystore and Windows CNG keys, QUIC DATAGRAM and all minimum OS and architecture targets before selecting versions.
-- **PIN provider.** A maintained implementation of the precise [SPAKE2 profile](../protocols/pairing.md#pin-interoperability-profile) remains unqualified. Both QR and PIN enrollment are required for release.
-- **Distribution.** The proposed C++ core needs reproducible packaging for the two project trees. Validate the native build, artifact provenance and independent fixture tests before introducing a release dependency.
+- **PIN provider.** Pakery 0.6.2 passed the [Windows host profile checks](phase-02-enrollment.md#pin-provider). Application binding and Android interoperability remain open. Both QR and PIN enrollment are required for release.
+- **Distribution.** The [1.0.0 protocol archive](phase-03-codec.md#revision-and-distribution) passed an independent Windows consumer build. Verify the same checksum and run the fixtures in Android before integrating the shared library.
 
 Implementation choices can change within the frozen requirements. A missing library capability does not authorize lowering authentication requirements, dropping a platform silently or changing the wire protocol.

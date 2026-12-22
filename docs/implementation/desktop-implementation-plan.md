@@ -1,8 +1,8 @@
 # TouchDroid Desktop implementation plan
 
-[Implementation guide](README.md) · Windows receiver · Version 1.0 · **Phase 01 complete**
+[Implementation guide](README.md) · Windows receiver · Version 1.0 · **Phase 04 simulated host complete · Phase 02 hardware checks open**
 
-Start with **01.1** in the [new WinUI solution](../../TouchDroid.slnx). The current [main window](../../TouchDroid/TouchDroid/MainWindow.xaml) is an empty shell. The target is a packaged receiver running in the signed-in user's desktop session. Leave the original TouchServer repository and its listeners out of the build.
+The [WinUI solution](../../TouchDroid.slnx) targets x86, x64 and ARM64. The [main window](../../TouchDroid/TouchDroid/MainWindow.xaml) runs a simulated receiver in the signed-in user's desktop session. Leave the original TouchServer repository and its listeners out of the build.
 
 ## How to track progress
 
@@ -54,46 +54,52 @@ Phases 02, 03 and 04 can proceed independently after the baseline build. Track t
 
 Use the [library evaluation criteria](technology-stack.md#shared-protocol-and-transport). Each candidate needs a recorded decision and evidence.
 
+[Windows QUIC and TLS results](phase-02-transport.md) · Release passed 8/8 on x64 and x86. ARM64 cross-built. The physical Android peer, Windows build 17763 and ARM64 runtime checks remain open.
+
 - [ ] **02.1 Prove QUIC and TLS compatibility.**
-  - [ ] Build the proposed ngtcp2 and BoringSSL revision pair for Windows. Record compiler requirements, architecture coverage, license, source revision and checksum.
-  - [ ] Use a Windows test listener and test peer to exercise both ALPNs, stream IDs 0, 2 and 4, and a Motion datagram. Check the required DATAGRAM receive limit.
+  - [x] Build the proposed ngtcp2 and BoringSSL revision pair for Windows. Record compiler requirements, architecture coverage, license, source revision and checksum.
+  - [x] Use a Windows test listener and test peer to exercise both ALPNs, stream IDs 0, 2 and 4, and a Motion datagram. Check the required DATAGRAM receive limit.
   - [ ] Prove certificate authentication with a non-exportable CNG key and a physical Android peer using its platform key. Verify that the actual peer public key is available for pinning.
-  - [ ] Confirm rejection of a missing certificate, wrong pin, incompatible version and absent DATAGRAM support on a control connection. Verify fresh handshakes with no early data.
+  - [x] Confirm rejection of a missing certificate, wrong pin, incompatible version and absent DATAGRAM support on a control connection. Verify fresh handshakes with no early data.
   - [ ] Repeat on the minimum Windows target and each proposed architecture. Record failures before choosing a library or revising the candidate list.
-- [ ] **02.2 Qualify enrollment and serialization libraries.**
-  - [ ] Verify a maintained provider against the [exact PIN profile](../protocols/pairing.md#pin-interoperability-profile) and independent confirmation fixtures. Leave the selection open if no candidate passes.
-  - [ ] Test the proposed QR generator with maximum-length supported pairing addresses, IPv6, both themes and a physical phone scanner while offline.
-  - [ ] Select matching protobuf generator and C++ runtime versions. Confirm explicit field presence and access to wire tags before decoding.
+- [ ] **02.2 Qualify enrollment and serialization libraries.** [Windows results and offline camera checklist](phase-02-enrollment.md)
+  - [x] Verify a maintained provider against the [exact PIN profile](../protocols/pairing.md#pin-interoperability-profile) and independent confirmation fixtures. Leave the selection open if no candidate passes.
+  - [ ] Test the proposed QR generator with maximum-length supported pairing addresses, IPv6, both themes and a physical phone scanner while offline. All eight desktop fixtures passed on x64 and x86. A physical Android scanner is still needed.
+  - [x] Select matching protobuf generator and C++ runtime versions. Confirm explicit field presence and access to wire tags before decoding.
 - [ ] **Exit 02.** Attach a decision for each dependency, the tested version matrix and phone interoperability evidence. Record any failed target as unresolved. Do not weaken the wire contract to close this phase.
 
 ## Phase 03. Implement the portable protocol boundary
 
-- [ ] **03.1 Establish one schema and registry.**
-  - [ ] Cover all 24 [message kinds](../specifications/protocol-specification.md#message-registry), including exact field tags, types, presence, directions, channels and allowed connection states.
-  - [ ] Document the shared source archive layout, revision and checksum. Verify a clean consumer can build it without the desktop solution or a sibling checkout.
-- [ ] **03.2 Bound and validate incoming data.**
-  - [ ] Implement stream framing for split prefixes, partial bodies and coalesced messages. Check channel-specific sizes before allocation. Handle unprefixed datagrams separately.
-  - [ ] Reject duplicate known tags before protobuf merging, including nested Motion fields. Verify zero values, unknown optional fields, invalid UTF-8, wrong types and out-of-range values.
-  - [ ] Route invalid reliable messages to the specified close path. Drop malformed datagrams without changing state. Keep parsing independent of UI and native input.
-- [ ] **03.3 Establish interoperability evidence.**
-  - [ ] Decode the independent [Ping](../protocols/session-management.md#ping-fixture) and [Motion](../protocols/input-commands.md#motion-fixture) fixtures. Compare field values and presence.
-  - [ ] Exercise one valid exchange per kind, both directions where permitted, reordered fields, maximum lengths and maximum-plus-one lengths. Repeat with incorrect stream and direction.
-- [ ] **Exit 03.** Attach the AC-06 desktop codec report and shared fixture revision. Track peer execution and input-ordering checks separately until integration.
+[Desktop AC-06 report, shared archive and checksums](phase-03-codec.md) · x64 and x86 passed. ARM64 cross-built. Android execution and Phase 09 input-ordering checks remain open.
+
+- [x] **03.1 Establish one schema and registry.**
+  - [x] Cover all 24 [message kinds](../specifications/protocol-specification.md#message-registry), including exact field tags, types, presence, directions, channels and allowed connection states.
+  - [x] Document the shared source archive layout, revision and checksum. Verify a clean consumer can build it without the desktop solution or a sibling checkout.
+- [x] **03.2 Bound and validate incoming data.**
+  - [x] Implement stream framing for split prefixes, partial bodies and coalesced messages. Check channel-specific sizes before allocation. Handle unprefixed datagrams separately.
+  - [x] Reject duplicate known tags before protobuf merging, including nested Motion fields. Verify zero values, unknown optional fields, invalid UTF-8, wrong types and out-of-range values.
+  - [x] Route invalid reliable messages to the specified close path. Drop malformed datagrams without changing state. Keep parsing independent of UI and native input.
+- [x] **03.3 Establish interoperability evidence.**
+  - [x] Decode the independent [Ping](../protocols/session-management.md#ping-fixture) and [Motion](../protocols/input-commands.md#motion-fixture) fixtures. Compare field values and presence.
+  - [x] Exercise one valid exchange per kind, both directions where permitted, reordered fields, maximum lengths and maximum-plus-one lengths. Repeat with incorrect stream and direction.
+- [x] **Exit 03.** Attach the AC-06 desktop codec report and shared fixture revision. Track peer execution and input-ordering checks separately until integration.
 
 ## Phase 04. Build the Windows application host and local controls
 
-- [ ] **04.1 Establish lifetime and threading.**
-  - [ ] Create one receiver owner per signed-in user. Redirect subsequent launches to the existing instance and restore its window.
-  - [ ] Separate UI dispatch, transport timers, serialized input and clipboard work. Define cancellation order and ignore late callbacks after teardown.
-  - [ ] Observe initial Windows lock state and session changes even when the window is hidden. Keep admission closed while locked.
-- [ ] **04.2 Build the WinUI shell using simulated state.**
-  - [ ] Create Overview, Paired devices, Input and gestures, and Settings navigation using the [light](../design/touchdroid_desktop_overview_winui_3.html) and [dark](../design/touchdroid_desktop_overview_dark_winui_3.html) designs.
-  - [ ] Model receiver availability, pairing window and active controller separately. Show distinct unavailable, listening, paused, connected, unresponsive and error states.
-  - [ ] Wire pause, resume, disconnect, forget and exit to local commands. Verify that no command waits for the phone.
-- [ ] **04.3 Implement tray and sign-in integration.**
-  - [ ] Provide reopen, pause or resume, and exit actions. Handle notification area recreation, repeated launches and close-to-tray behavior.
-  - [ ] Register packaged startup support, default it off and surface the effective OS setting. Test the disabled-by-policy case.
-- [ ] **Exit 04.** Demonstrate launch, second activation, tray close, reopen, lock and clean exit with a deliberately stalled test peer. Confirm no orphan process or tray icon.
+[Host test record](phase-04-host.md) · x64 packaged simulation passed. Lock and taskbar changes used synthetic Windows messages. Managed startup policy was tested in the state model.
+
+- [x] **04.1 Establish lifetime and threading.**
+  - [x] Create one receiver owner per signed-in user. Redirect subsequent launches to the existing instance and restore its window.
+  - [x] Separate UI dispatch, transport timers, serialized input and clipboard work. Define cancellation order and ignore late callbacks after teardown.
+  - [x] Observe initial Windows lock state and session changes even when the window is hidden. Keep admission closed while locked.
+- [x] **04.2 Build the WinUI shell using simulated state.**
+  - [x] Create Overview, Paired devices, Input and gestures, and Settings navigation using the [light](../design/touchdroid_desktop_overview_winui_3.html) and [dark](../design/touchdroid_desktop_overview_dark_winui_3.html) designs.
+  - [x] Model receiver availability, pairing window and active controller separately. Show distinct unavailable, listening, paused, connected, unresponsive and error states.
+  - [x] Wire pause, resume, disconnect, forget and exit to local commands. Verify that no command waits for the phone.
+- [x] **04.3 Implement tray and sign-in integration.**
+  - [x] Provide reopen, pause or resume, and exit actions. Handle notification area recreation, repeated launches and close-to-tray behavior.
+  - [x] Register packaged startup support, default it off and surface the effective OS setting. Test the disabled-by-policy case.
+- [x] **Exit 04.** Demonstrate launch, second activation, tray close, reopen, lock and clean exit with a deliberately stalled test peer. Confirm no orphan process or tray icon.
 
 ## Phase 05. Establish identity, pairing records and preferences
 
