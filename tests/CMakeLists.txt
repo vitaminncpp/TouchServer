@@ -7,3 +7,8 @@ foreach(test clock peer input clipboard trust shutdown destruction)
     add_test(NAME native.${test} COMMAND td_tests ${test})
     set_tests_properties(native.${test} PROPERTIES TIMEOUT 10)
 endforeach()
+
+add_executable(td_host_tests host_tests.cpp)
+target_link_libraries(td_host_tests PRIVATE td_receiver)
+add_test(NAME native.host COMMAND td_host_tests)
+set_tests_properties(native.host PROPERTIES TIMEOUT 10)

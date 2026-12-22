@@ -6,7 +6,7 @@ add_library(td_transport INTERFACE)
 target_include_directories(td_transport INTERFACE transport/include)
 target_link_libraries(td_transport INTERFACE td_protocol)
 
-add_library(td_receiver STATIC receiver/src/runtime.cpp)
+add_library(td_receiver STATIC receiver/src/runtime.cpp receiver/src/host.cpp)
 target_include_directories(td_receiver PUBLIC receiver/include)
 target_link_libraries(td_receiver PUBLIC td_transport)
 if(MSVC)
