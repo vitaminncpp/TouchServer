@@ -1,0 +1,19 @@
+[package]
+name = "td-pin-qualification"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[test]]
+name = "profile"
+path = "profile.rs"
+
+[dev-dependencies]
+pakery-core = "=0.6.2"
+pakery-crypto = { version = "=0.6.2", default-features = false, features = ["p256", "spake2"] }
+pakery-spake2 = { version = "=0.6.2", features = ["test-utils"] }
+getrandom = { version = "=0.4.3", features = ["sys_rng"] }
+rand_core = "=0.10.1"
+scrypt = { version = "=0.11.0", default-features = false }
+hex-literal = "=1.0.0"
+zeroize = "1.8"
