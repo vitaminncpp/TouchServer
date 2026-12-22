@@ -1,0 +1,345 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TouchDroid Desktop · Overview (Dark)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'light-surface': '#f6f9f5',
+        'light-surface-container': '#e8efea',
+        'light-raised': '#ffffff',
+        'light-on-surface': '#141e1b',
+        'light-on-surface-variant': '#43534d',
+        'light-primary': '#006b52',
+        'light-on-primary': '#ffffff',
+        'light-primary-container': '#b3f1d8',
+        'light-on-primary-container': '#004231',
+        'light-secondary-container': '#d4e8de',
+        'light-on-secondary-container': '#004231',
+        'light-outline': '#43534d',
+        'light-outline-variant': '#c8d2ca',
+        'dark-surface': '#101714',
+        'dark-surface-container': '#1d2723',
+        'dark-raised': '#28342f',
+        'dark-on-surface': '#e2ede6',
+        'dark-on-surface-variant': '#bbc9c1',
+        'dark-primary': '#7bdab5',
+        'dark-on-primary': '#003827',
+        'dark-primary-container': '#094e40',
+        'dark-on-primary-container': '#adf5d7',
+        'dark-secondary-container': '#334d43',
+        'dark-on-secondary-container': '#adf5d7',
+        'dark-outline': '#bbc9c1',
+        'dark-outline-variant': '#38433d',
+      },
+      borderRadius: {
+        'xs': '5px',
+        'sm': '9px',
+        'md': '10px',
+        'lg': '22px',
+        'xl': '28px',
+        'full': '9999px',
+      },
+      spacing: {
+        'hairline': '2px',
+        'xs': '4px',
+        'sm': '6px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '22px',
+        '2xl': '28px',
+      },
+      fontFamily: {
+        'headline': ['"Roboto"', 'sans-serif'],
+        'title': ['"Roboto"', 'sans-serif'],
+        'body': ['"Roboto"', 'sans-serif'],
+        'label': ['"Roboto"', 'sans-serif'],
+      },
+      fontSize: {
+        'headline-lg': ['32px', { lineHeight: '38px', letterSpacing: '-1px', fontWeight: '500' }],
+        'headline-md': ['24px', { lineHeight: '29px', letterSpacing: '-0.6px', fontWeight: '500' }],
+        'title-md': ['19px', { lineHeight: '27px', letterSpacing: '0px', fontWeight: '400' }],
+        'title-sm': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '500' }],
+        'body-sm': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-lg': ['15px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'press-feedback': '100ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'press-feedback': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'press-feedback': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <style>[hidden] { display: none !important; }</style>
+</head>
+<body class="bg-light-surface-container text-light-on-surface dark:bg-dark-surface-container dark:text-dark-on-surface antialiased">
+  <div class="min-h-[1024px] flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <!-- Windows 11 Title Bar -->
+    <header class="h-12 px-4 flex items-center justify-between select-none shrink-0">
+      <div class="flex items-center gap-3">
+        <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjggMTI4Ij4KICA8dGl0bGU+VG91Y2hEcm9pZCDCtyBQb2ludGVyPC90aXRsZT4KICA8c3R5bGU+CiAgICAjcG9pbnRlcjp0YXJnZXQgLnRpbGUgeyBkaXNwbGF5OiBub25lIH0KICAgIEBtZWRpYSAocHJlZmVycy1jb2xvci1zY2hlbWU6IGRhcmspIHsKICAgICAgc3RvcDpmaXJzdC1jaGlsZCB7IHN0b3AtY29sb3I6ICMwMDZiNTIgfQogICAgICBzdG9wOmxhc3QtY2hpbGQgeyBzdG9wLWNvbG9yOiAjMDk0ZTQwIH0KICAgIH0KICA8L3N0eWxlPgogIDxsaW5lYXJHcmFkaWVudCBpZD0ibWludCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiIHgyPSI0NSIgeTI9IjEyOCI+CiAgICA8c3RvcCBzdG9wLWNvbG9yPSIjYjNmMWQ4IiBvZmZzZXQ9IjAiLz4KICAgIDxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzdiZGFiNSIvPgogIDwvbGluZWFyR3JhZGllbnQ+CiAgPGcgaWQ9InBvaW50ZXIiPgogICAgPHJlY3QgY2xhc3M9InRpbGUiIHdpZHRoPSIxMjgiIGhlaWdodD0iMTI4IiByeD0iMzQiIGZpbGw9InVybCgjbWludCkiLz4KICAgIDxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDE2IDExKSBzY2FsZSguNTYpIiBzdHJva2U9IiNmZmYiPgogICAgICA8cGF0aCBmaWxsPSIjMDAwIiBzdHJva2Utd2lkdGg9IjciIHN0cm9rZS1saW5lam9pbj0icm91bmQiCiAgICAgICAgICAgIGQ9Ik0yNSAzM0MyMy42IDE5LjMgMzguNiAxMC4yIDQ5LjQgMThMMTU1LjUgOTIuNAogICAgICAgICAgICAgICBDMTY3LjYgMTAwLjkgMTYyLjQgMTE5IDE0Ny42IDExOS45TDk0IDEyMi44CiAgICAgICAgICAgICAgIDY1LjcgMTY3LjVDNTcuNyAxODAgMzkuNCAxNzUuNCAzOCAxNjAuN1oiLz4KICAgIDwvZz4KICA8L2c+Cjwvc3ZnPgo=" alt="TouchDroid" class="w-5 h-5 rounded-xs">
+        <span class="font-body text-body-sm text-light-on-surface dark:text-dark-on-surface" data-design-text-token="body-sm">TouchDroid</span>
+        <span class="px-2 py-0.5 rounded-full bg-light-secondary-container text-light-on-secondary-container dark:bg-dark-secondary-container dark:text-dark-on-secondary-container font-label text-label-sm" data-design-text-token="label-sm">Desktop</span>
+      </div>
+
+      <!-- Win11 Caption Controls -->
+      <div class="flex items-center gap-1" aria-label="Window controls">
+        <button type="button" aria-label="Minimize" class="w-11 h-9 rounded-sm inline-flex items-center justify-center text-light-on-surface-variant hover:bg-light-raised/60 dark:text-dark-on-surface-variant dark:hover:bg-dark-raised/60">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M5 12h14"></path></svg>
+        </button>
+        <button type="button" aria-label="Maximize" class="w-11 h-9 rounded-sm inline-flex items-center justify-center text-light-on-surface-variant hover:bg-light-raised/60 dark:text-dark-on-surface-variant dark:hover:bg-dark-raised/60">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"></rect></svg>
+        </button>
+        <button type="button" aria-label="Close" class="w-11 h-9 rounded-sm inline-flex items-center justify-center text-light-on-surface-variant hover:bg-light-raised/60 dark:text-dark-on-surface-variant dark:hover:bg-dark-raised/60">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"></path></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- WinUI 3 NavigationView Shell -->
+    <div class="flex-1 flex min-h-0">
+      <!-- Left NavigationView Pane -->
+      <aside class="w-[260px] shrink-0 px-3 pb-4 flex flex-col justify-between">
+        <nav aria-label="Desktop navigation" class="flex flex-col gap-1">
+          <a href="#overview" aria-current="page" class="relative h-10 px-3 rounded-sm bg-light-raised text-light-on-surface dark:bg-dark-raised dark:text-dark-on-surface flex items-center gap-3">
+            <span class="absolute left-0 w-1 h-4 rounded-full bg-light-primary dark:bg-dark-primary" aria-hidden="true"></span>
+            <svg class="w-5 h-5 text-light-primary dark:text-dark-primary shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="3" width="7" height="7" rx="1.5"></rect><rect x="3" y="14" width="7" height="7" rx="1.5"></rect><rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
+            </svg>
+            <span class="font-body text-body-sm" data-design-text-token="body-sm">Overview</span>
+          </a>
+          <a href="#devices" class="h-10 px-3 rounded-sm text-light-on-surface-variant hover:bg-light-raised/50 dark:text-dark-on-surface-variant dark:hover:bg-dark-raised/50 flex items-center gap-3">
+            <svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="7" y="2" width="10" height="20" rx="2"></rect><path d="M11 18h2"></path>
+            </svg>
+            <span class="font-body text-body-sm" data-design-text-token="body-sm">Paired devices</span>
+          </a>
+          <a href="#input" class="h-10 px-3 rounded-sm text-light-on-surface-variant hover:bg-light-raised/50 dark:text-dark-on-surface-variant dark:hover:bg-dark-raised/50 flex items-center gap-3">
+            <svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="5" y="2" width="14" height="20" rx="7"></rect><path d="M5 10h14M12 2v8"></path>
+            </svg>
+            <span class="font-body text-body-sm" data-design-text-token="body-sm">Input &amp; gestures</span>
+          </a>
+        </nav>
+
+        <!-- Bottom-pinned WinUI 3 Footer Items -->
+        <div class="flex flex-col gap-2 pt-4 border-t border-light-outline-variant/60 dark:border-dark-outline-variant/60">
+          <div class="px-3 py-2 rounded-sm bg-light-secondary-container/70 text-light-on-secondary-container dark:bg-dark-secondary-container/70 dark:text-dark-on-secondary-container flex items-center gap-3">
+            <span class="w-2 h-2 rounded-full bg-light-primary dark:bg-dark-primary shrink-0" aria-hidden="true"></span>
+            <div class="min-w-0 flex-1">
+              <span class="block font-body text-body-sm" data-design-text-token="body-sm">Studio PC</span>
+              <span class="block font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums" data-design-text-token="label-md">192.168.1.24</span>
+            </div>
+          </div>
+          <a href="#settings" class="h-10 px-3 rounded-sm text-light-on-surface-variant hover:bg-light-raised/50 dark:text-dark-on-surface-variant dark:hover:bg-dark-raised/50 flex items-center gap-3">
+            <svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M10 2h4l.7 2.7 2.1 1.2 2.7-.7 2 3.6-2 2v2.4l2 2-2 3.6-2.7-.7-2.1 1.2L14 22h-4l-.7-2.7-2.1-1.2-2.7.7-2-3.6 2-2v-2.4l-2-2 2-3.6 2.7.7 2.1-1.2Z"></path>
+              <circle cx="12" cy="12" r="3.5"></circle>
+            </svg>
+            <span class="font-body text-body-sm" data-design-text-token="body-sm">Settings</span>
+          </a>
+        </div>
+      </aside>
+
+      <!-- WinUI 3 Content Frame -->
+      <main class="flex-1 min-w-0 bg-light-surface dark:bg-dark-surface rounded-tl-lg border-t border-l border-light-outline-variant/60 dark:border-dark-outline-variant/60 p-8 flex flex-col gap-6">
+        <!-- Page Header -->
+        <div class="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h1 class="font-headline text-headline-lg" data-design-text-token="headline-lg">Overview</h1>
+            <p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums" data-design-text-token="body-sm">Listening on Home Wi-Fi · 192.168.1.24 · Port 5480</p>
+          </div>
+          <div class="flex items-center gap-3">
+            <!-- COMPONENT: button-secondary -->
+            <button id="copy-ip-btn" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" onclick="copyAddress(this)" class="inline-flex items-center justify-center gap-sm px-4 py-2.5 rounded-full bg-light-secondary-container text-light-on-secondary-container dark:bg-dark-secondary-container dark:text-dark-on-secondary-container font-label text-label-lg transition-opacity duration-press-feedback ease-press-feedback active:opacity-75">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="8" y="7" width="12" height="15" rx="2"></rect><path d="M4 16V4a2 2 0 0 1 2-2h9"></path>
+              </svg>
+              <span data-design-text-token="label-lg">Copy IP</span>
+            </button>
+            <!-- COMPONENT: button-primary -->
+            <button id="server-toggle-btn" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" onclick="toggleServer(this)" class="inline-flex items-center justify-center gap-sm px-5 py-2.5 rounded-full bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary font-label text-label-lg transition-opacity duration-press-feedback ease-press-feedback active:opacity-75">
+              <span data-design-text-token="label-lg">Pause server</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Connected Client Hero Banner -->
+        <!-- COMPONENT: card-action -->
+        <article data-component-id="card-action" data-component-type="card" data-component-variant="action" class="rounded-xl bg-light-primary-container text-light-on-primary-container dark:bg-dark-primary-container dark:text-dark-on-primary-container p-6 grid grid-cols-[auto_1fr_auto] items-center gap-6">
+          <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMDAgMTQ4IiBmaWxsPSJub25lIj4NCiAgPHN0eWxlPg0KICAgIEBtZWRpYSAocHJlZmVycy1jb2xvci1zY2hlbWU6IGRhcmspIHsNCiAgICAgIC5zaWduYWwgeyBzdHJva2U6ICM4MWRhYjkgfQ0KICAgIH0NCiAgPC9zdHlsZT4NCiAgPGRlZnM+DQogICAgPGNsaXBQYXRoIGlkPSJzY3JlZW4iPjxyZWN0IHg9IjY5IiB5PSIyNiIgd2lkdGg9IjE0MiIgaGVpZ2h0PSI4MiIgcng9IjYiLz48L2NsaXBQYXRoPg0KICA8L2RlZnM+DQogIDxwYXRoIGZpbGw9IiM5OGU1YzMiIGQ9Ik0yNiAxMzJDMiA5MiAzOCA0NSA4NCA1NCAxMjQgNjIgMTI1IDEgMTcwIDZjNDMgNSAzMyA1MSA3NSA1MCA0MS0xIDU1IDQ2IDI4IDc2WiIvPg0KICA8IS0tIE1vbml0b3IgYW5kIHN0YW5kIC0tPg0KICA8cGF0aCBkPSJNMTI4IDEwM2gyNGw0IDI3aC0zMnoiIGZpbGw9IiMzYjcyNjUiLz4NCiAgPHJlY3QgeD0iMTA1IiB5PSIxMjciIHdpZHRoPSI3MCIgaGVpZ2h0PSI2IiByeD0iMyIgZmlsbD0iIzEwM2QzNSIvPg0KICA8cmVjdCB4PSI2MyIgeT0iMjAiIHdpZHRoPSIxNTQiIGhlaWdodD0iOTQiIHJ4PSIxMSIgZmlsbD0iIzEwM2QzNSIvPg0KICA8ZyBjbGlwLXBhdGg9InVybCgjc2NyZWVuKSI+DQogICAgPHBhdGggZmlsbD0iI2RmZmZmMCIgZD0iTTY5IDI2aDE0MnY4Mkg2OXoiLz4NCiAgICA8Y2lyY2xlIGN4PSIxNjkiIGN5PSI1MiIgcj0iMTYiIGZpbGw9IiNmZmRhNjgiLz4NCiAgICA8cGF0aCBkPSJNNjUgODRxMjEtMzkgNTYtMjJ0NTQgMCA0MiA1djUxSDY1IiBmaWxsPSIjNmZjZWE3Ii8+DQogICAgPHBhdGggZD0iTTY2IDEwOGMzNi04IDY2LTQ4IDEwOS0zOCAxNyA0IDMxIDE1IDQzIDE2djI1SDY2IiBmaWxsPSIjMTI4MzYzIi8+DQogICAgPHBhdGggZD0iTTY1IDcwYzY2IDAgNjQgNDEgMTUwIDE5djI0SDY1IiBmaWxsPSIjMDA1NjQ4Ii8+DQogICAgPHBhdGggZD0iTTEzOSA0OWw2IDMtMi01bS0xNC00IDQgMi0xLTQiIHN0cm9rZT0iIzI1NTg0YyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBzdHJva2Utd2lkdGg9IjEuNyIvPg0KICA8L2c+DQogIDwhLS0gUGhvbmUgLS0+DQogIDxyZWN0IHg9IjE5MiIgeT0iNTkiIHdpZHRoPSI0MyIgaGVpZ2h0PSI3NCIgcng9IjkiIGZpbGw9IiMxMDNkMzUiIHN0cm9rZT0iI2IxZWZkNiIgc3Ryb2tlLXdpZHRoPSIyIi8+DQogIDxyZWN0IHg9IjE5NyIgeT0iNjQiIHdpZHRoPSIzMyIgaGVpZ2h0PSI2NCIgcng9IjUiIGZpbGw9IiM3OWRmYjYiLz4NCiAgPGNpcmNsZSBjeD0iMjEzLjUiIGN5PSI2OCIgcj0iMS42IiBmaWxsPSIjMTAzZDM1Ii8+DQogIDxwYXRoIGQ9Im0yMDUgODMgNSAyMSA0LTYgNSA4IDQtMy01LThoN1oiIGZpbGw9IiMxMDNkMzUiIHN0cm9rZT0iIzEwM2QzNSIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgc3Ryb2tlLXdpZHRoPSIxLjUiLz4NCiAgPHBhdGggZD0iTTIwOCAxMjNoMTEiIHN0cm9rZT0iIzEwM2QzNSIgc3Ryb2tlLXdpZHRoPSIyIiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4NCiAgPHBhdGggY2xhc3M9InNpZ25hbCIgZD0iTTIyOSA0OWExMCAxMCAwIDAgMSA3IDdtLTYtMTZhMTkgMTkgMCAwIDEgMTUgMTVtLTE0LTI0YTI4IDI4IDAgMCAxIDIzIDIzIiBzdHJva2U9IiMwMDcyNTciIHN0cm9rZS13aWR0aD0iNCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+DQogIDwhLS0gRGVzayBwbGFudCAtLT4NCiAgPHBhdGggZD0iTTQ2IDExNVE0NCA4OCAyNyA3NG0xOSAzOXEtMS0xNSAxMi0yNCIgc3Ryb2tlPSIjMTM0OTNhIiBzdHJva2Utd2lkdGg9IjIuNSIvPg0KICA8cGF0aCBkPSJNNDMgOThRMTcgOTIgMjIgNjdxMjMgNyAyMSAzMSIgZmlsbD0iIzAwODY2NCIvPg0KICA8cGF0aCBkPSJNNDcgMTA3cS0xLTIzIDIwLTI2LTEgMjItMjAgMjYiIGZpbGw9IiMwNzUzM2YiLz4NCiAgPHBhdGggZD0iTTMyIDEwOGgyOGwtNCAyNEgzNloiIGZpbGw9IiNmZmNmNjMiLz4NCiAgPHBhdGggZD0iTTMxIDEwOGgzMHY2SDMxWiIgZmlsbD0iI2ZmZGI4MSIvPg0KICA8cGF0aCBkPSJNMTUgMTMzaDI2NSIgc3Ryb2tlPSIjMTM1NDQ1IiBzdHJva2Utd2lkdGg9IjIuNSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+DQo8L3N2Zz4NCg==" alt="Connected desktop and phone illustration" class="w-44 h-24 object-contain">
+          <div class="flex flex-col gap-1 min-w-0">
+            <span class="inline-flex items-center gap-2 font-label text-label-md">
+              <span class="w-4 h-4 rounded-full bg-light-on-primary-container text-light-primary-container dark:bg-dark-on-primary-container dark:text-dark-primary-container inline-flex items-center justify-center">
+                <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m5 12 4 4L19 6"></path>
+                </svg>
+              </span>
+              <span data-design-text-token="label-md">Connected client</span>
+            </span>
+            <h2 class="font-headline text-headline-md" data-design-text-token="headline-md">Pixel 9 Pro</h2>
+            <p class="font-body text-body-sm tabular-nums" data-design-text-token="body-sm">192.168.1.18 · 4 ms latency · Touchpad &amp; Keyboard active</p>
+          </div>
+          <button type="button" class="px-4 py-2.5 rounded-full bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary font-label text-label-lg active:opacity-75">
+            <span data-design-text-token="label-lg">Disconnect</span>
+          </button>
+        </article>
+
+        <!-- Two-Column Clean WinUI 3 Workspace Grid -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <!-- Left Column: Quick Pairing & Client Permissions -->
+          <section class="lg:col-span-5 flex flex-col gap-4">
+            <h2 class="font-title text-title-sm px-1" data-design-text-token="title-sm">Quick pairing</h2>
+            <article class="rounded-lg bg-light-raised dark:bg-dark-raised p-5 flex items-center gap-5">
+              <!-- Crisp SVG QR Matrix -->
+              <div class="w-24 h-24 p-2 rounded-md bg-light-surface border border-light-outline-variant shrink-0 flex items-center justify-center">
+                <svg class="w-full h-full text-light-on-surface" viewBox="0 0 36 36" fill="currentColor" aria-label="Pairing QR code">
+                  <path d="M2 2h10v10H2zm2 2v6h6V4zm2 2h2v2H6zM24 2h10v10H24zm2 2v6h6V4zm2 2h2v2h-2zM2 24h10v10H2zm2 2v6h6v-6zm2 2h2v2H6z"></path>
+                  <path d="M15 3h3v3h-3zm3 3h3v3h-3zm-3 5h6v3h-6zm2 4h4v4h-4zm-14 0h4v4H3zm6 0h3v3H9zm16 0h4v4h-4zm5 0h4v3h-4zm-14 5h4v4h-4zm6 0h4v4h-4zm-6 6h4v4h-4zm6 0h3v3h-3zm4 2h4v4h-4zm4-6h4v4h-4z"></path>
+                </svg>
+              </div>
+              <div class="flex flex-col gap-1 min-w-0">
+                <span class="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-md">Scan from TouchDroid mobile</span>
+                <strong class="font-headline text-headline-md tabular-nums" data-design-text-token="headline-md">482 910</strong>
+                <span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums" data-design-text-token="body-sm">PIN expires in 04:32</span>
+              </div>
+            </article>
+
+            <h2 class="font-title text-title-sm px-1 mt-2" data-design-text-token="title-sm">Client permissions</h2>
+            <div class="grid gap-hairline rounded-lg overflow-hidden">
+              <label class="min-h-[60px] bg-light-raised dark:bg-dark-raised rounded-xs px-4 py-3 flex items-center justify-between gap-4 cursor-pointer">
+                <div>
+                  <span class="block font-body text-body-md" data-design-text-token="body-md">Pointer &amp; scroll input</span>
+                  <span class="block font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-md">Allow cursor movement and clicks</span>
+                </div>
+                <button type="button" role="switch" aria-checked="true" onclick="toggleSwitch(this)" class="w-12 h-7 rounded-full bg-light-primary border-2 border-light-primary dark:bg-dark-primary dark:border-dark-primary flex items-center justify-end p-0.5 shrink-0 cursor-pointer">
+                  <span class="w-5 h-5 rounded-full bg-light-on-primary dark:bg-dark-on-primary"></span>
+                </button>
+              </label>
+              <label class="min-h-[60px] bg-light-raised dark:bg-dark-raised rounded-xs px-4 py-3 flex items-center justify-between gap-4 cursor-pointer">
+                <div>
+                  <span class="block font-body text-body-md" data-design-text-token="body-md">Keyboard &amp; clipboard</span>
+                  <span class="block font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-md">Receive text, shortcuts, and paste</span>
+                </div>
+                <button type="button" role="switch" aria-checked="true" onclick="toggleSwitch(this)" class="w-12 h-7 rounded-full bg-light-primary border-2 border-light-primary dark:bg-dark-primary dark:border-dark-primary flex items-center justify-end p-0.5 shrink-0 cursor-pointer">
+                  <span class="w-5 h-5 rounded-full bg-light-on-primary dark:bg-dark-on-primary"></span>
+                </button>
+              </label>
+            </div>
+          </section>
+
+          <!-- Right Column: WinUI 3 SettingsCards -->
+          <section class="lg:col-span-7 flex flex-col gap-4">
+            <h2 class="font-title text-title-sm px-1" data-design-text-token="title-sm">Receiver behavior</h2>
+            <div class="grid gap-hairline rounded-lg overflow-hidden">
+              <label class="min-h-[64px] bg-light-raised dark:bg-dark-raised rounded-xs px-4 py-3 flex items-center gap-4 cursor-pointer">
+                <span class="w-10 h-10 rounded-full bg-light-secondary-container text-light-on-secondary-container dark:bg-dark-secondary-container dark:text-dark-on-secondary-container inline-flex items-center justify-center shrink-0">
+                  <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.8 0"></path>
+                  </svg>
+                </span>
+                <div class="flex-1 min-w-0">
+                  <span class="block font-body text-body-md" data-design-text-token="body-md">Launch at Windows startup</span>
+                  <span class="block font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-md">Start receiver automatically when signing in</span>
+                </div>
+                <button type="button" role="switch" aria-checked="true" onclick="toggleSwitch(this)" class="w-12 h-7 rounded-full bg-light-primary border-2 border-light-primary dark:bg-dark-primary dark:border-dark-primary flex items-center justify-end p-0.5 shrink-0 cursor-pointer">
+                  <span class="w-5 h-5 rounded-full bg-light-on-primary dark:bg-dark-on-primary"></span>
+                </button>
+              </label>
+
+              <label class="min-h-[64px] bg-light-raised dark:bg-dark-raised rounded-xs px-4 py-3 flex items-center gap-4 cursor-pointer">
+                <span class="w-10 h-10 rounded-full bg-light-secondary-container text-light-on-secondary-container dark:bg-dark-secondary-container dark:text-dark-on-secondary-container inline-flex items-center justify-center shrink-0">
+                  <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="4" width="18" height="14" rx="2"></rect><path d="M8 21h8"></path>
+                  </svg>
+                </span>
+                <div class="flex-1 min-w-0">
+                  <span class="block font-body text-body-md" data-design-text-token="body-md">Minimize to system tray</span>
+                  <span class="block font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-md">Keep TouchDroid running when closing the window</span>
+                </div>
+                <button type="button" role="switch" aria-checked="true" onclick="toggleSwitch(this)" class="w-12 h-7 rounded-full bg-light-primary border-2 border-light-primary dark:bg-dark-primary dark:border-dark-primary flex items-center justify-end p-0.5 shrink-0 cursor-pointer">
+                  <span class="w-5 h-5 rounded-full bg-light-on-primary dark:bg-dark-on-primary"></span>
+                </button>
+              </label>
+
+              <label class="min-h-[64px] bg-light-raised dark:bg-dark-raised rounded-xs px-4 py-3 flex items-center gap-4 cursor-pointer">
+                <span class="w-10 h-10 rounded-full bg-light-secondary-container text-light-on-secondary-container dark:bg-dark-secondary-container dark:text-dark-on-secondary-container inline-flex items-center justify-center shrink-0">
+                  <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3 12h4l3-7 4 14 3-7h4"></path>
+                  </svg>
+                </span>
+                <div class="flex-1 min-w-0">
+                  <span class="block font-body text-body-md" data-design-text-token="body-md">Cursor smoothing</span>
+                  <span class="block font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-md">Interpolate high-DPI pointer deltas at 120 Hz</span>
+                </div>
+                <button type="button" role="switch" aria-checked="false" onclick="toggleSwitch(this)" class="w-12 h-7 rounded-full bg-light-surface-container border-2 border-light-outline dark:bg-dark-surface-container dark:border-dark-outline flex items-center justify-start p-0.5 shrink-0 cursor-pointer">
+                  <span class="w-4 h-4 ml-1 rounded-full bg-light-outline dark:bg-dark-outline"></span>
+                </button>
+              </label>
+
+              <div class="min-h-[64px] bg-light-raised dark:bg-dark-raised rounded-xs px-4 py-3 flex items-center gap-4">
+                <span class="w-10 h-10 rounded-full bg-light-secondary-container text-light-on-secondary-container dark:bg-dark-secondary-container dark:text-dark-on-secondary-container inline-flex items-center justify-center shrink-0">
+                  <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"></path>
+                  </svg>
+                </span>
+                <div class="flex-1 min-w-0">
+                  <span class="block font-body text-body-md" data-design-text-token="body-md">Windows Firewall rule</span>
+                  <span class="block font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant" data-design-text-token="label-md">Allowed on Private networks (TCP/UDP 5480)</span>
+                </div>
+                <span class="px-3 py-1 rounded-full bg-light-primary-container text-light-on-primary-container dark:bg-dark-primary-container dark:text-dark-on-primary-container font-label text-label-md" data-design-text-token="label-md">Active</span>
+              </div>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script>
+    function toggleSwitch(btn) {
+      const checked = btn.getAttribute('aria-checked') === 'true';
+      btn.setAttribute('aria-checked', String(!checked));
+      const thumb = btn.firstElementChild;
+      if (!checked) {
+        btn.className = 'w-12 h-7 rounded-full bg-light-primary border-2 border-light-primary dark:bg-dark-primary dark:border-dark-primary flex items-center justify-end p-0.5 shrink-0 cursor-pointer';
+        thumb.className = 'w-5 h-5 rounded-full bg-light-on-primary dark:bg-dark-on-primary';
+      } else {
+        btn.className = 'w-12 h-7 rounded-full bg-light-surface-container border-2 border-light-outline dark:bg-dark-surface-container dark:border-dark-outline flex items-center justify-start p-0.5 shrink-0 cursor-pointer';
+        thumb.className = 'w-4 h-4 ml-1 rounded-full bg-light-outline dark:bg-dark-outline';
+      }
+    }
+
+    function copyAddress(btn) {
+      const label = btn.querySelector('[data-design-text-token]');
+      label.textContent = 'Copied';
+      setTimeout(() => { label.textContent = 'Copy IP'; }, 1500);
+    }
+
+    function toggleServer(btn) {
+      const label = btn.querySelector('[data-design-text-token]');
+      label.textContent = label.textContent === 'Pause server' ? 'Resume server' : 'Pause server';
+    }
+  </script>
+
+
+</body></html>
