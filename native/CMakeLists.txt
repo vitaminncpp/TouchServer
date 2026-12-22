@@ -1,0 +1,14 @@
+add_library(td_protocol INTERFACE)
+target_include_directories(td_protocol INTERFACE protocol/include)
+target_compile_features(td_protocol INTERFACE cxx_std_17)
+
+add_library(td_transport INTERFACE)
+target_include_directories(td_transport INTERFACE transport/include)
+target_link_libraries(td_transport INTERFACE td_protocol)
+
+add_library(td_receiver STATIC receiver/src/runtime.cpp)
+target_include_directories(td_receiver PUBLIC receiver/include)
+target_link_libraries(td_receiver PUBLIC td_transport)
+if(MSVC)
+    target_compile_options(td_receiver PRIVATE /W4 /permissive-)
+endif()
