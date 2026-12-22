@@ -1,0 +1,49 @@
+name: Desktop
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-2025-vs2026
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [x64, x86, ARM64]
+        configuration: [Debug, Release]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore and package
+        shell: pwsh
+        run: ./tools/build-desktop.ps1 -Job Package -Platform ${{ matrix.platform }} -Configuration ${{ matrix.configuration }}
+      - name: Retain sanitized package diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.platform }}-${{ matrix.configuration }}
+          path: artifacts/*/diagnostics-Package/result.txt
+          retention-days: 7
+
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [x64, x86, ARM64]
+        configuration: [Debug, Release]
+    runs-on: ${{ matrix.platform == 'ARM64' && 'windows-11-vs2026-arm' || 'windows-2025-vs2026' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run native tests
+        shell: pwsh
+        run: ./tools/build-desktop.ps1 -Job Native -Platform ${{ matrix.platform }} -Configuration ${{ matrix.configuration }} -RequireExecution
+      - name: Retain sanitized test diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.platform }}-${{ matrix.configuration }}
+          path: artifacts/*/diagnostics-Native/result.txt
+          retention-days: 7
