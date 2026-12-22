@@ -1,0 +1,11 @@
+<Solution>
+  <Configurations>
+    <Platform Name="ARM64" />
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="TouchDroid/TouchDroid (Package)/TouchDroid (Package).wapproj" Type="c7167f0d-bc9f-4e6e-afe1-012c56b48db5">
+    <Deploy />
+  </Project>
+  <Project Path="TouchDroid/TouchDroid/TouchDroid.vcxproj" Id="4d7b49f4-e535-4d3f-8d0f-cb92e71aa76e" />
+</Solution>

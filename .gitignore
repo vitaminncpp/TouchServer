@@ -407,3 +407,16 @@ linux/receiver.py
 linux/sender.py
 linux/temp.py
 linux/mouseCommands.py
+
+# Desktop native build trees and developer-only signing material
+/out/
+**/CMakeUserPresets.json
+**/CMakeFiles/
+**/CMakeCache.txt
+*.msix
+*.msixbundle
+*.p12
+*.key
+*.pem
+*.cer
+*.pvk
