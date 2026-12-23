@@ -56,7 +56,7 @@ struct Fixture {
     bool owned{};
     explicit Fixture(Path root = fs::temp_directory_path(), std::wstring suffix = unique())
         : dir(root / (L"td-profile-" + suffix)), alias(L"TouchDroid.Tests." + suffix) {
-        CHECK(fs::create_directory(dir));
+        CHECK(fs::create_directory(dir)ali);
     }
     ~Fixture() {
         if (owned) {

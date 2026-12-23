@@ -472,8 +472,9 @@ namespace winrt::TouchDroid::implementation
         Actions().Visibility(visible(home));
         Hero().Visibility(visible(home));
         Columns().Visibility(visible(home || settings));
-        Controls::Grid::SetColumn(Behavior(), settings ? 0 : 1);
-        Controls::Grid::SetColumnSpan(Behavior(), settings ? 2 : 1);
+        LeftCol().Width(settings ? GridLength{ 0 } : GridLength{ 1, GridUnitType::Star });
+        Columns().ColumnSpacing(settings ? 0 : 22);
+        Columns().RowSpacing(settings ? 0 : 12);
         Quick().Visibility(visible(home));
         DevicesPage().Visibility(visible(page == Page::devices));
         InputPage().Visibility(visible(page == Page::input));
