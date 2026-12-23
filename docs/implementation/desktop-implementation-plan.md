@@ -1,6 +1,6 @@
 # TouchDroid Desktop implementation plan
 
-[Implementation guide](README.md) · Windows receiver · Version 1.0 · **Phase 04 simulated host complete · Phase 02 hardware checks open**
+[Implementation guide](README.md) · Windows receiver · Version 1.0 · **Phase 05 implemented, two-profile verification open · Phase 02 hardware checks open**
 
 The [WinUI solution](../../TouchDroid.slnx) targets x86, x64 and ARM64. The [main window](../../TouchDroid/TouchDroid/MainWindow.xaml) runs a simulated receiver in the signed-in user's desktop session. Leave the original TouchServer repository and its listeners out of the build.
 
@@ -103,14 +103,16 @@ Use the [library evaluation criteria](technology-stack.md#shared-protocol-and-tr
 
 ## Phase 05. Establish identity, pairing records and preferences
 
-- [ ] **05.1 Provision the desktop identity.**
-  - [ ] Create or reopen the signed-in user's persistent CNG signing key and compatible certificate. Derive the device ID from the actual certificate public key.
-  - [ ] Verify identity survives restart and certificate renewal with the same key. Treat a replacement key as a new identity requiring explicit enrollment.
-  - [ ] Handle inaccessible keys, expired certificates and corrupt trust data without admitting a controller or silently replacing trusted identities.
-- [ ] **05.2 Persist per-user state.**
-  - [ ] Store peer pins, labels and seven independent grants in a versioned, protected store. Use atomic updates and test interruption during a write.
-  - [ ] Keep preferences separate from identity material. Apply [CFG-01](../specifications/product-specification.md#initial-settings) to fresh profiles and restore saved pause, tray, startup and smoothing choices.
-  - [ ] Verify offline edits and removal survive restart. Prevent logs, crash reports and settings exports from containing credentials, typed content or clipboard payloads.
+[Phase 05 profile test record](phase-05-profiles.md) · Restart, renewal, corruption and failed-write checks passed. A different Windows token could not access the first user's key or records. Exit remains open until the second user can also create and reopen an independent profile with the same key name.
+
+- [x] **05.1 Provision the desktop identity.**
+  - [x] Create or reopen the signed-in user's persistent CNG signing key and compatible certificate. Derive the device ID from the actual certificate public key.
+  - [x] Verify identity survives restart and certificate renewal with the same key. Treat a replacement key as a new identity requiring explicit enrollment.
+  - [x] Handle inaccessible keys, expired certificates and corrupt trust data without admitting a controller or silently replacing trusted identities.
+- [x] **05.2 Persist per-user state.**
+  - [x] Store peer pins, labels and seven independent grants in a versioned, protected store. Use atomic updates and test interruption during a write.
+  - [x] Keep preferences separate from identity material. Apply [CFG-01](../specifications/product-specification.md#initial-settings) to fresh profiles and restore saved pause, tray, startup and smoothing choices.
+  - [x] Verify offline edits and removal survive restart. Prevent logs, crash reports and settings exports from containing credentials, typed content or clipboard payloads.
 - [ ] **Exit 05.** Attach restart, renewal, failed-write and corruption test results. Demonstrate separation between two Windows user profiles.
 
 ## Phase 06. Bring up private-network listening and discovery

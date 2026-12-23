@@ -61,28 +61,11 @@ namespace {
         return result;
     }
 
-    bool preference(wchar_t const* key, bool fallback)
-    {
-        try {
-            auto values = Windows::Storage::ApplicationData::Current().LocalSettings().Values();
-            if (values.HasKey(key)) return unbox_value<bool>(values.Lookup(key));
-        } catch (hresult_error const&) {}
-        return fallback;
-    }
-
-    void savePreference(wchar_t const* key, bool value)
-    {
-        try {
-            Windows::Storage::ApplicationData::Current().LocalSettings().Values().Insert(key, box_value(value));
-        } catch (hresult_error const&) {
-            OutputDebugStringW(L"TouchDroid: preference applies to this launch only.\n");
-        }
-    }
-
     Visibility visible(bool value) { return value ? Visibility::Visible : Visibility::Collapsed; }
 }
 
 #ifdef TD_HOST_SMOKE
+#include <ncrypt.h>
 #include "../../tests/host_smoke.hpp"
 #endif
 
@@ -97,8 +80,34 @@ namespace winrt::TouchDroid::implementation
                 if (auto self = weak.get(); self && !self->exiting_) self->render();
             });
         });
-        toTray_ = preference(L"CloseToTray", true);
-        smoothing_ = preference(L"CursorSmoothing", false);
+        try {
+            auto values = Windows::Storage::ApplicationData::Current().LocalSettings().Values();
+            auto read = [&](wchar_t const* key, bool fallback) {
+                return values.HasKey(key) ? unbox_value<bool>(values.Lookup(key)) : fallback;
+            };
+            toTray_ = read(L"CloseToTray", true);
+            smoothing_ = read(L"CursorSmoothing", false);
+            if (read(L"Paused", false)) host_->apply(Command::pause);
+            if (values.HasKey(L"PreviewMask")) {
+                auto mask = unbox_value<int>(values.Lookup(L"PreviewMask"));
+                if (mask < 0 || mask > 127) host_->apply(Command::forget);
+                else host_->grants(static_cast<unsigned>(mask));
+            }
+            auto family = Windows::ApplicationModel::Package::Current().Id().FamilyName();
+            keyName_ = L"TouchDroid.v1." + std::wstring(family.c_str());
+#ifdef TD_HOST_SMOKE
+            if (Windows::ApplicationModel::Package::Current().Id().Name() == L"TouchDroid.Phase04.Preview228") {
+                if (!values.HasKey(L"TestAlias")) {
+                    guid unique{};
+                    check_hresult(CoCreateGuid(reinterpret_cast<GUID*>(&unique)));
+                    values.Insert(L"TestAlias", box_value(L"TouchDroid.Smoke." + to_hstring(unique)));
+                }
+                keyName_ = unbox_value<hstring>(values.Lookup(L"TestAlias")).c_str();
+            }
+#endif
+        } catch (hresult_error const&) {
+            preferenceFailed_ = true;
+        }
         wchar_t name[MAX_COMPUTERNAME_LENGTH + 1]{};
         DWORD length = ARRAYSIZE(name);
         MachineName().Text(GetComputerNameW(name, &length) ? name : L"This PC");
@@ -124,8 +133,24 @@ namespace winrt::TouchDroid::implementation
         }
         Activate();
         refreshStartup();
+        validityTimer_ = queue.CreateTimer();
+        validityTimer_.Interval(std::chrono::minutes(1));
+        validityTimer_.Tick([weak = get_weak()](auto&&, auto&&) {
+            if (auto self = weak.get()) self->checkIdentity();
+        });
+        validityTimer_.Start();
+        if (preferenceFailed_) {
+            profileBusy_ = false;
+            render();
+        } else {
+            updateProfile(Change::open);
+        }
+    }
+
+    void MainWindow::profileLoaded()
+    {
 #ifdef TD_HOST_SMOKE
-        queue.TryEnqueue([self = get_strong()] { HostSmoke::run(*self); });
+        DispatcherQueue().TryEnqueue([self = get_strong()] { HostSmoke::run(*self); });
 #endif
     }
 
@@ -252,6 +277,7 @@ namespace winrt::TouchDroid::implementation
     {
         if (exiting_) return;
         exiting_ = true;
+        if (validityTimer_) validityTimer_.Stop();
         host_->stop();
         if (watching_) WTSUnRegisterSessionNotification(hwnd_);
         if (trayInstalled_) {
@@ -305,7 +331,15 @@ namespace winrt::TouchDroid::implementation
         click(Pair(), [](auto& w) {
             w.apply(w.host_->snapshot().pairing_seconds ? Command::close_pairing : Command::open_pairing);
         });
-        click(Forget(), [](auto& w) { w.apply(Command::forget); });
+        click(Forget(), [](auto& w) {
+            if (w.PeerChoice().SelectedIndex() > 0) w.updateProfile(Change::forget);
+            else w.apply(Command::forget);
+        });
+        click(RestoreSample(), [](auto& w) { w.apply(Command::restore_sample); });
+        click(Renew(), [](auto& w) { w.updateProfile(Change::renew); });
+        PeerChoice().SelectionChanged([weak](auto&&, auto&&) {
+            if (auto self = weak.get(); self && !self->rendering_) self->render();
+        });
         click(Stall(), [](auto& w) {
             w.apply(Command::stall_sample);
             w.navigate(Page::home);
@@ -340,8 +374,7 @@ namespace winrt::TouchDroid::implementation
             box.Content(box_value(labels[i]));
             box.Click([weak, i](auto&&, auto&&) {
                 if (auto self = weak.get(); self && !self->exiting_) {
-                    self->host_->grants(self->host_->snapshot().grants ^ (1u << i));
-                    self->render();
+                    self->changeGrants(i);
                 }
             });
             Grants().Children().Append(box);
@@ -350,7 +383,12 @@ namespace winrt::TouchDroid::implementation
 
     void MainWindow::apply(Command command)
     {
+        checkIdentity();
         host_->apply(command);
+        if (command == Command::pause || command == Command::resume)
+            saveSetting(L"Paused", command == Command::pause);
+        if (command == Command::forget || command == Command::restore_sample)
+            rememberSample();
         render();
     }
 
@@ -362,14 +400,14 @@ namespace winrt::TouchDroid::implementation
     void MainWindow::toggleTray()
     {
         toTray_ = Tray().IsOn();
-        savePreference(L"CloseToTray", toTray_);
+        saveSetting(L"CloseToTray", toTray_);
         render();
     }
 
     void MainWindow::toggleSmooth(bool enabled)
     {
         smoothing_ = enabled;
-        savePreference(L"CursorSmoothing", enabled);
+        saveSetting(L"CursorSmoothing", enabled);
         render();
     }
 
@@ -441,11 +479,11 @@ namespace winrt::TouchDroid::implementation
         const auto s = host_->snapshot();
         bool active = s.controller != Controller::none;
         bool stalled = s.controller == Controller::unresponsive;
-        auto state = s.locked ? L"Locked" : s.paused ? L"Paused" :
+        auto state = !s.profile_ready ? L"Unavailable" : s.locked ? L"Locked" : s.paused ? L"Paused" :
             s.network == Network::unavailable ? L"Unavailable" :
             s.network == Network::failed ? L"Error" :
             stalled ? L"Unresponsive" : active ? L"Connected" : L"Listening";
-        auto reason = s.locked ? L"Windows session locked or unavailable" :
+        auto reason = !s.profile_ready ? (profileBusy_ ? L"Checking desktop identity" : L"Local profile unavailable") : s.locked ? L"Windows session locked or unavailable" :
             s.paused ? L"Resume to allow new connections" :
             s.network == Network::unavailable ? L"No private network available" :
             s.network == Network::failed ? L"UDP port 5480 is already in use" :
@@ -458,7 +496,7 @@ namespace winrt::TouchDroid::implementation
             break;
         case Page::devices:
             PageName().Text(L"Paired devices");
-            Subtitle().Text(s.paired ? L"One simulated phone" : L"No devices paired");
+            Subtitle().Text(peers_.empty() ? L"No trusted devices. The sample is separate." : L"Select a device to edit its permissions.");
             break;
         case Page::input:
             PageName().Text(L"Input & gestures");
@@ -475,11 +513,11 @@ namespace winrt::TouchDroid::implementation
         PauseIcon().Glyph(s.paused ? L"\uE768" : L"\uE769");
         StateLabel().Text(active && !stalled ? L"Connected client" : state);
         HeroTitle().Text(active ? L"Pixel 9 Pro" : s.listening() ? L"Ready to connect" :
-            s.locked ? L"Session unavailable" : s.paused ? L"Server paused" : L"Server offline");
+            !s.profile_ready ? L"Desktop identity" : s.locked ? L"Session unavailable" : s.paused ? L"Server paused" : L"Server offline");
         HeroDetail().Text(stalled ? L"No replies. Input suspended." :
             active ? L"192.0.2.42  \u00b7  Latency unavailable" :
             s.can_admit() ? L"Try the sample phone without sending input." :
-            s.listening() ? L"Sample forgotten. Restart to reset the preview." : reason);
+            s.listening() ? L"Sample forgotten. Restore it in Settings." : reason);
         SessionAction().Content(box_value(active ? L"Disconnect" :
             s.can_admit() ? L"Connect sample" : L"Settings"));
         Pair().IsEnabled(s.listening());
@@ -495,20 +533,16 @@ namespace winrt::TouchDroid::implementation
         unsigned count = 0;
         for (unsigned i = 0; i < grants_.size(); ++i) {
             bool allowed = (s.grants & (1u << i)) != 0;
-            grants_[i].IsEnabled(s.paired);
-            grants_[i].IsChecked(allowed);
             if (allowed) ++count;
         }
         GrantSummary().Text(s.paired ? L"Pixel 9 Pro  \u00b7  " + to_hstring(count) + L" of 7 allowed" :
             hstring(L"No paired phones"));
-        ClipboardSummary().Text(!s.paired ? L"Restart to reset the simulation." :
+        ClipboardSummary().Text(!s.paired ? L"Restore the sample in Settings." :
             (s.grants & 96) == 96 ? L"Clipboard read and write allowed" :
             (s.grants & 32) ? L"Clipboard read only" : (s.grants & 64) ? L"Clipboard write only" :
             L"Direct clipboard access is off");
-        Manage().IsEnabled(s.paired);
-        Forget().IsEnabled(s.paired);
-        PhoneDetail().Text(!s.paired ? L"Forgotten" : stalled ? L"Unresponsive" :
-            active ? L"Connected  \u00b7  Sample A4-29" : L"Offline  \u00b7  Sample A4-29");
+        Manage().IsEnabled(s.paired || !peers_.empty());
+        renderProfile(s);
         NetworkChoice().SelectedIndex(static_cast<int>(s.network));
         Stall().IsEnabled(active && !stalled);
         auto startup = startup_view(startupState_);

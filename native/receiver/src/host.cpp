@@ -17,6 +17,14 @@ void Preview::apply(Command command, Time now) {
     switch (command) {
     case Command::lock: state_.locked = true; break;
     case Command::unlock: state_.locked = false; break;
+    case Command::profile_ready: state_.profile_ready = true; break;
+    case Command::profile_blocked: state_.profile_ready = false; break;
+    case Command::restore_sample:
+        if (!state_.paired) {
+            state_.paired = true;
+            state_.grants = 31;
+        }
+        return;
     case Command::pause: state_.paused = true; break;
     case Command::resume: state_.paused = false; break;
     case Command::offline: state_.network = Network::unavailable; break;

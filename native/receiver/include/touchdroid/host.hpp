@@ -12,12 +12,14 @@ namespace touchdroid::receiver {
 enum class Network { available, unavailable, failed };
 enum class Controller { none, connected, unresponsive };
 enum class Command { pause, resume, disconnect, forget, open_pairing, close_pairing,
-                     lock, unlock, online, offline, bind_error, connect_sample, stall_sample };
+                     lock, unlock, profile_ready, profile_blocked, restore_sample,
+                     online, offline, bind_error, connect_sample, stall_sample };
 
 struct Snapshot {
     Network network{Network::available};
     Controller controller{Controller::none};
     bool locked{true};
+    bool profile_ready{};
     bool paused{};
     bool stopped{};
     bool paired{true};
@@ -26,7 +28,7 @@ struct Snapshot {
     std::uint64_t epoch{};
 
     bool listening() const noexcept {
-        return !locked && !paused && !stopped && network == Network::available;
+        return profile_ready && !locked && !paused && !stopped && network == Network::available;
     }
     bool can_admit() const noexcept {
         return listening() && paired && controller == Controller::none;

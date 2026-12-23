@@ -45,19 +45,22 @@ Add-AppxPackage -Register $manifest
 $pkg = Get-AppxPackage -Name $name
 if (!$pkg -or $pkg.InstallLocation -ne $layout) { throw 'Unexpected test registration.' }
 try {
-    $log = Join-Path $env:LOCALAPPDATA "Packages\$($pkg.PackageFamilyName)\LocalState\host-smoke.txt"
-    if (Test-Path -LiteralPath $log) { throw 'Stale smoke test record.' }
-    Start-Process -FilePath explorer.exe -WindowStyle Hidden -ArgumentList "shell:AppsFolder\$($pkg.PackageFamilyName)!App"
-    $deadline = [DateTime]::UtcNow.AddSeconds(30)
-    do {
-        Start-Sleep -Milliseconds 250
-        $running = Get-Process -Name TouchDroid -ErrorAction SilentlyContinue |
-            Where-Object Path -eq (Join-Path $layout 'TouchDroid.exe')
-    } until (((Test-Path -LiteralPath $log) -and !$running) -or [DateTime]::UtcNow -gt $deadline)
-    if ($running) { throw 'The preview did not exit. Check that TouchDroidHostSmoke was enabled.' }
-    $lines = @(Get-Content -LiteralPath $log)
-    $lines | Tee-Object -FilePath (Join-Path $layout 'result.txt')
-    if ($lines.Count -ne 13 -or ($lines -notmatch '^PASS ')) { throw 'Host smoke checks failed.' }
+    foreach ($report in 'first-run.txt','host-smoke.txt') {
+        $log = Join-Path $env:LOCALAPPDATA "Packages\$($pkg.PackageFamilyName)\LocalState\$report"
+        if (Test-Path -LiteralPath $log) { throw 'Stale smoke test record.' }
+        Start-Process -FilePath explorer.exe -WindowStyle Hidden -ArgumentList "shell:AppsFolder\$($pkg.PackageFamilyName)!App"
+        $deadline = [DateTime]::UtcNow.AddSeconds(30)
+        do {
+            Start-Sleep -Milliseconds 250
+            $running = Get-Process -Name TouchDroid -ErrorAction SilentlyContinue |
+                Where-Object Path -eq (Join-Path $layout 'TouchDroid.exe')
+        } until (((Test-Path -LiteralPath $log) -and !$running) -or [DateTime]::UtcNow -gt $deadline)
+        if ($running) { throw 'The preview did not exit. Check that TouchDroidHostSmoke was enabled.' }
+        $lines = @(Get-Content -LiteralPath $log)
+        $lines | Tee-Object -Append -FilePath (Join-Path $layout 'result.txt')
+        $expected = if ($report -eq 'first-run.txt') { 4 } else { 19 }
+        if ($lines.Count -ne $expected -or ($lines -notmatch '^PASS ')) { throw 'Host smoke checks failed.' }
+    }
     Write-Output 'PASS no remaining test process'
 } finally {
     if ($pkg.InstallLocation -eq $layout) {

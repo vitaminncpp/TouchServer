@@ -2,6 +2,7 @@
 
 #include "MainWindow.g.h"
 #include <touchdroid/host.hpp>
+#include <touchdroid/profile.hpp>
 #include <winrt/Windows.ApplicationModel.h>
 #include <array>
 #include <memory>
@@ -23,6 +24,16 @@ namespace winrt::TouchDroid::implementation
         void toggleTray();
         void toggleSmooth(bool enabled);
         void bindActions();
+        using Profile = touchdroid::windows::Profile;
+        enum class Change { open, renew, edit, forget };
+        winrt::fire_and_forget updateProfile(Change change, unsigned grants = 0);
+        void profileLoaded();
+        void refreshPeers(int selected);
+        void renderProfile(touchdroid::receiver::Snapshot const& state);
+        void changeGrants(unsigned bit);
+        void rememberSample();
+        void saveSetting(wchar_t const* key, bool value);
+        void checkIdentity();
         void observeSession();
         void installTray();
         friend struct HostSmoke;
@@ -36,6 +47,13 @@ namespace winrt::TouchDroid::implementation
 
         std::unique_ptr<touchdroid::receiver::Host> host_;
         std::array<Microsoft::UI::Xaml::Controls::CheckBox, 7> grants_;
+        std::shared_ptr<Profile> profile_;
+        Profile::Records peers_;
+        std::wstring keyName_;
+        bool profileBusy_{true};
+        bool profileFailed_{};
+        bool preferenceFailed_{};
+        Microsoft::UI::Dispatching::DispatcherQueueTimer validityTimer_{nullptr};
         Page page_{Page::home};
         HWND hwnd_{};
         UINT taskbarCreated_{};

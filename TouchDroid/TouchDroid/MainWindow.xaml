@@ -125,6 +125,7 @@
                             </Button>
                         </StackPanel>
                     </Grid>
+                    <InfoBar x:Name="ProfileNotice" IsClosable="False" Severity="Error" Title="Receiver unavailable" />
                     <Grid x:Name="Hero" Background="{ThemeResource TDMint}" CornerRadius="26" Padding="24,20" ColumnSpacing="18" ColumnDefinitions="Auto,*,Auto" MinHeight="154">
                         <Canvas x:Name="Art" Width="150" Height="112" VerticalAlignment="Center">
                             <Ellipse Width="112" Height="112" Canvas.Left="12" Fill="{ThemeResource TDCard}" Opacity=".42" />
@@ -210,12 +211,13 @@
                         </StackPanel>
                     </Grid>
                     <StackPanel x:Name="DevicesPage" Spacing="10" Visibility="Collapsed">
+                        <ComboBox x:Name="PeerChoice" Header="Device" HorizontalAlignment="Stretch" />
                         <Grid Style="{StaticResource Tile}" ColumnDefinitions="Auto,*,Auto">
                                 <Border Width="38" Height="38" CornerRadius="19" Background="{ThemeResource TDRail}">
                                     <FontIcon Glyph="&#xE8EA;" Foreground="{ThemeResource TDAccent}" FontSize="18" />
                                 </Border>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                    <TextBlock Text="Pixel 9 Pro" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="PhoneName" Text="Pixel 9 Pro" FontWeight="SemiBold" TextWrapping="Wrap" />
                                     <TextBlock x:Name="PhoneDetail" Text="" Style="{StaticResource Detail}" />
                                 </StackPanel>
                                 <Button Grid.Column="2" x:Name="Forget" Content="Forget device" Style="{StaticResource Pill}" />
@@ -257,7 +259,16 @@
                             </Grid>
                     </StackPanel>
                     <StackPanel x:Name="Config" Spacing="10" Visibility="Collapsed">
+                        <TextBlock Style="{StaticResource Heading}" Text="Desktop identity" />
+                        <Grid Style="{StaticResource Tile}" ColumnDefinitions="*,Auto">
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="Desktop ID (public key fingerprint)" FontWeight="SemiBold" />
+                                <TextBlock x:Name="Fingerprint" Style="{StaticResource Detail}" IsTextSelectionEnabled="True" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <Button x:Name="Renew" Grid.Column="1" Content="Renew certificate" Style="{StaticResource Pill}" />
+                        </Grid>
                         <TextBlock Style="{StaticResource Heading}" Text="Simulation" />
+                        <Button x:Name="RestoreSample" Content="Restore sample phone" Style="{StaticResource Pill}" />
                         <Grid Style="{StaticResource Tile}" ColumnDefinitions="Auto,*,Auto">
                                 <Border Width="38" Height="38" CornerRadius="19" Background="{ThemeResource TDRail}">
                                     <FontIcon Glyph="&#xE968;" Foreground="{ThemeResource TDAccent}" FontSize="18" />

@@ -16,6 +16,8 @@ int main() {
     send(Command::connect_sample);
     CHECK(s.controller == Controller::none);
     send(Command::unlock);
+    CHECK(!s.listening() && !s.can_admit());
+    send(Command::profile_ready);
     CHECK(s.can_admit() && s.grants == 31);
     send(Command::open_pairing);
     send(Command::connect_sample);
@@ -24,7 +26,7 @@ int main() {
     CHECK(model.tick(now += 4s) && s.controller == Controller::unresponsive);
     CHECK(model.tick(now += 4s) && s.can_admit());
     CHECK(model.tick(now += 292s) && !s.pairing_seconds);
-    for (auto barrier : {Command::lock, Command::pause, Command::offline, Command::bind_error}) {
+    for (auto barrier : {Command::lock, Command::pause, Command::offline, Command::bind_error, Command::profile_blocked}) {
         send(Command::open_pairing);
         send(Command::connect_sample);
         send(Command::stall_sample);
@@ -35,6 +37,7 @@ int main() {
         send(Command::unlock);
         send(Command::resume);
         send(Command::online);
+        send(Command::profile_ready);
         CHECK(s.can_admit());
     }
     send(Command::pause);
@@ -52,6 +55,7 @@ int main() {
     send(Command::connect_sample);
     CHECK(!s.paired && s.controller == Controller::none && !s.grants);
     Preview revoked;
+    revoked.apply(Command::profile_ready, now);
     revoked.apply(Command::unlock, now);
     revoked.apply(Command::connect_sample, now);
     auto connected_epoch = revoked.state().epoch;
@@ -71,6 +75,7 @@ int main() {
     std::promise<bool> accepted;
     auto gate = release.get_future();
     Host host({});
+    host.apply(Command::profile_ready);
     host.apply(Command::unlock);
     host.apply(Command::connect_sample);
     auto epoch = host.snapshot().epoch;
@@ -104,6 +109,7 @@ int main() {
     auto ready = timer.get_future();
     std::once_flag once;
     Host timed([&] { std::call_once(once, [&] { timer.set_value(); }); });
+    timed.apply(Command::profile_ready);
     timed.apply(Command::unlock);
     timed.apply(Command::open_pairing);
     CHECK(ready.wait_for(4s) == std::future_status::ready);
