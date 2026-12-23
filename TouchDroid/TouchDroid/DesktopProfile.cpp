@@ -73,7 +73,7 @@ namespace winrt::TouchDroid::implementation
         peers_ = std::move(snapshot);
         if (success && profile_->ready() && !preferenceFailed_)
             host_->apply(Command::profile_ready);
-        refreshPeers(change == Change::edit ? selected : 0);
+        refreshPeers(change == Change::edit ? selected : (!simulation_ && !peers_.empty() ? 1 : 0));
         render();
         if (change == Change::open) profileLoaded();
     }
@@ -94,7 +94,7 @@ namespace winrt::TouchDroid::implementation
         rendering_ = true;
         auto items = PeerChoice().Items();
         items.Clear();
-        items.Append(box_value(L"Pixel 9 Pro  \u00b7  Simulation"));
+        items.Append(box_value(simulation_ ? L"Pixel 9 Pro  \u00b7  Simulation" : L"Select a paired phone"));
         for (auto const& [pin, record] : peers_)
             items.Append(box_value(to_hstring(record.label) + L"  \u00b7  " + fingerprint(pin, 8)));
         PeerChoice().SelectedIndex(selected > 0 && static_cast<size_t>(selected) <= peers_.size() ? selected : 0);
@@ -108,7 +108,7 @@ namespace winrt::TouchDroid::implementation
         if (index > 0 && static_cast<size_t>(index) <= peers_.size()) {
             auto it = std::next(peers_.begin(), index - 1);
             updateProfile(Change::edit, it->second.grants ^ (1u << bit));
-        } else {
+        } else if (simulation_) {
             host_->grants(host_->snapshot().grants ^ (1u << bit));
             rememberSample();
             render();
@@ -120,22 +120,22 @@ namespace winrt::TouchDroid::implementation
         auto index = PeerChoice().SelectedIndex();
         bool real = index > 0 && static_cast<size_t>(index) <= peers_.size();
         auto selected = real ? std::next(peers_.begin(), index - 1) : peers_.end();
-        const bool editable = state.profile_ready && (real || state.paired);
-        unsigned grants = real ? selected->second.grants : state.grants;
+        const bool editable = state.profile_ready && (real || (simulation_ && state.paired));
+        unsigned grants = real ? selected->second.grants : simulation_ ? state.grants : 0;
         for (unsigned i = 0; i < grants_.size(); ++i) {
             grants_[i].IsEnabled(editable);
             grants_[i].IsChecked((grants & (1u << i)) != 0);
         }
-        PhoneName().Text(real ? to_hstring(selected->second.label) : hstring(L"Pixel 9 Pro"));
+        PhoneName().Text(real ? to_hstring(selected->second.label) : hstring(simulation_ ? L"Pixel 9 Pro" : L"No phone selected"));
         if (real)
             PhoneDetail().Text(L"Offline  \u00b7  " + fingerprint(selected->first));
         else
-            PhoneDetail().Text(!state.paired ? L"Sample forgotten" :
+            PhoneDetail().Text(!simulation_ ? L"Pairing requires local approval." : !state.paired ? L"Sample forgotten" :
                 state.controller == Controller::unresponsive ? L"Unresponsive" :
                 state.controller == Controller::connected ? L"Connected sample" : L"Offline sample");
         PeerChoice().IsEnabled(!profileBusy_ && !peers_.empty());
         Forget().IsEnabled(editable);
-        RestoreSample().Visibility(state.paired ? Visibility::Collapsed : Visibility::Visible);
+        RestoreSample().Visibility(!simulation_ || state.paired ? Visibility::Collapsed : Visibility::Visible);
         RestoreSample().IsEnabled(state.profile_ready);
         Renew().IsEnabled(!profileBusy_ && profile_ && !profileFailed_);
         Fingerprint().Text(profileBusy_ ? hstring(L"Checking local identity") :

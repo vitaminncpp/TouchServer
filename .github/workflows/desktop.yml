@@ -20,12 +20,18 @@ jobs:
       - name: Restore and package
         shell: pwsh
         run: ./tools/build-desktop.ps1 -Job Package -Platform ${{ matrix.platform }} -Configuration ${{ matrix.configuration }}
+      - name: Test the desktop listener and QUIC transport
+        if: matrix.platform == 'x64' && matrix.configuration == 'Debug'
+        shell: pwsh
+        run: ./tools/build-desktop.ps1 -Job Transport -Platform x64 -Configuration Debug -RequireExecution
       - name: Retain sanitized package diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: package-${{ matrix.platform }}-${{ matrix.configuration }}
-          path: artifacts/*/diagnostics-Package/result.txt
+          path: |
+            artifacts/*/diagnostics-Package/result.txt
+            artifacts/*/diagnostics-Transport/result.txt
           retention-days: 7
 
   native:

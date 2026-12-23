@@ -13,6 +13,7 @@ Build one Windows receiver per signed-in user and a foreground Android controlle
 | [Phase 03 desktop codec report](phase-03-codec.md) | Shared source revision, binary fixtures, consumer build and AC-06 results |
 | [Phase 04 host test record](phase-04-host.md) | WinUI simulation, session protection, tray, startup and test commands |
 | [Phase 05 Windows profiles](phase-05-profiles.md) | Signing identity, protected peers, restart checks and the outstanding two-user test |
+| [Phase 06 private networking](phase-06-network.md) | QUIC listener, DNS-SD, Copy IP and the outstanding phone and private LAN checks |
 | [High-level architecture](high-level-architecture.md) | Component diagram, proposed modules, ownership, concurrency, admission, dispatch and teardown |
 | [Technology stack, APIs and libraries](technology-stack.md) | Current project settings, proposed Windows and Android APIs, third-party candidates and compatibility risks |
 | [Product requirements](../specifications/product-specification.md) | Required behavior and permissions for both apps |
@@ -21,7 +22,7 @@ Build one Windows receiver per signed-in user and a foreground Android controlle
 
 ## Current project state
 
-The [desktop solution](../../TouchDroid.slnx) contains the WinUI application and MSIX packaging project. [App startup](../../TouchDroid/TouchDroid/App.xaml.cpp) redirects repeat activations to the [WinUI host](../../TouchDroid/TouchDroid/MainWindow.xaml). The [receiver simulation](../../native/receiver/src/host.cpp) exercises local controls, timeouts and lock handling without a live listener. The [Windows profile](../../native/windows/include/touchdroid/profile.hpp) supplies a persistent signing identity and protected peer records. The preview phone stays outside the trust store. The [portable codec](../../native/protocol/README.md) builds independently. Live transport and codec integration remain open. The original TouchServer repository remains a behavioral reference. Do not ship its legacy listener alongside v1.
+The [desktop solution](../../TouchDroid.slnx) contains the WinUI application and MSIX packaging project. [App startup](../../TouchDroid/TouchDroid/App.xaml.cpp) redirects repeat activations to the [WinUI host](../../TouchDroid/TouchDroid/MainWindow.xaml). The [network worker](../../native/windows/src/network.cpp) binds QUIC on one eligible private interface and registers DNS-SD. Selecting simulation in Settings stops the live listener. The [Windows profile](../../native/windows/include/touchdroid/profile.hpp) supplies a persistent signing identity and protected peer records. The preview phone stays outside the trust store. The [portable codec](../../native/protocol/README.md) builds independently. The transport stops before enrollment or controller admission. Codec integration remains open. The original TouchServer repository remains a behavioral reference. Do not ship its legacy listener alongside v1.
 
 ## Implementation sequence
 
@@ -38,7 +39,7 @@ Start with a small Android-to-Windows connection test using a recording input ad
 
 ## Open implementation decisions
 
-- **Transport and signing.** The first candidate is ngtcp2 with BoringSSL. Confirm mutual TLS with Android Keystore and Windows CNG keys, QUIC DATAGRAM and all minimum OS and architecture targets before selecting versions.
+- **Transport and signing.** The Windows preview links ngtcp2 with BoringSSL. Confirm mutual TLS with Android Keystore and Windows CNG keys, QUIC DATAGRAM and all minimum OS and architecture targets before selecting versions.
 - **PIN provider.** Pakery 0.6.2 passed the [Windows host profile checks](phase-02-enrollment.md#pin-provider). Application binding and Android interoperability remain open. Both QR and PIN enrollment are required for release.
 - **Distribution.** The [1.0.0 protocol archive](phase-03-codec.md#revision-and-distribution) passed an independent Windows consumer build. Verify the same checksum and run the fixtures in Android before integrating the shared library.
 

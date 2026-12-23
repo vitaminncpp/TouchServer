@@ -105,13 +105,13 @@
                             <StackPanel Orientation="Horizontal" Spacing="12">
                                 <TextBlock x:Name="PageName" FontSize="32" FontWeight="SemiBold" />
                                 <Border Background="{ThemeResource TDSoft}" CornerRadius="12" Padding="10,4" VerticalAlignment="Center">
-                                    <TextBlock Text="Simulation" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TDDeep}" />
+                                    <TextBlock x:Name="ModeLabel" Text="Private LAN" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TDDeep}" />
                                 </Border>
                             </StackPanel>
                             <TextBlock x:Name="Subtitle" Style="{StaticResource Detail}" MaxWidth="415" HorizontalAlignment="Left" />
                         </StackPanel>
                         <StackPanel x:Name="Actions" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="10">
-                            <Button x:Name="CopyIP" Style="{StaticResource Pill}" ToolTipService.ToolTip="Copy the simulated IP address">
+                            <Button x:Name="CopyIP" Style="{StaticResource Pill}" ToolTipService.ToolTip="Copy the selected IP address">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <FontIcon Glyph="&#xE8C8;" FontSize="15" />
                                     <TextBlock x:Name="CopyText" Text="Copy IP" />
@@ -204,9 +204,9 @@
                                 </Border>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                                     <TextBlock Text="Firewall" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                    <TextBlock x:Name="FirewallDetail" Text="No listener in simulation" Style="{StaticResource Detail}" />
+                                    <TextBlock x:Name="FirewallDetail" Text="Checking listener" Style="{StaticResource Detail}" />
                                 </StackPanel>
-                                <TextBlock Grid.Column="2" VerticalAlignment="Center" Text="Unverified" Style="{StaticResource Detail}" />
+                                <TextBlock x:Name="FirewallStatus" Grid.Column="2" VerticalAlignment="Center" Text="Unknown" Style="{StaticResource Detail}" />
                             </Grid>
                         </StackPanel>
                     </Grid>
@@ -267,28 +267,37 @@
                             </StackPanel>
                             <Button x:Name="Renew" Grid.Column="1" Content="Renew certificate" Style="{StaticResource Pill}" />
                         </Grid>
-                        <TextBlock Style="{StaticResource Heading}" Text="Simulation" />
+                        <TextBlock Style="{StaticResource Heading}" Text="Network and discovery" />
+                        <Grid Style="{StaticResource Tile}" ColumnDefinitions="*,Auto">
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="Listener address" FontWeight="SemiBold" />
+                                <TextBlock x:Name="ListenerDetail" Style="{StaticResource Detail}" IsTextSelectionEnabled="True" />
+                                <TextBlock x:Name="DiscoveryDetail" Style="{StaticResource Detail}" />
+                            </StackPanel>
+                            <Button x:Name="SwitchIP" Grid.Column="1" Style="{StaticResource Pill}" Content="Show IPv6" />
+                        </Grid>
                         <Button x:Name="RestoreSample" Content="Restore sample phone" Style="{StaticResource Pill}" />
                         <Grid Style="{StaticResource Tile}" ColumnDefinitions="Auto,*,Auto">
                                 <Border Width="38" Height="38" CornerRadius="19" Background="{ThemeResource TDRail}">
                                     <FontIcon Glyph="&#xE968;" Foreground="{ThemeResource TDAccent}" FontSize="18" />
                                 </Border>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                    <TextBlock Text="Network condition" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                    <TextBlock x:Name="NetworkDetail" Text="Preview the receiver without opening a socket." Style="{StaticResource Detail}" />
+                                    <TextBlock Text="Receiver mode" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="NetworkDetail" Text="Only private network adapters are eligible." Style="{StaticResource Detail}" />
                                 </StackPanel>
-                                <ComboBox x:Name="NetworkChoice" Grid.Column="2" AutomationProperties.Name="Network condition">
-                                    <x:String>Private Wi-Fi</x:String>
-                                    <x:String>No private network</x:String>
-                                    <x:String>Port in use</x:String>
+                                <ComboBox x:Name="NetworkChoice" Grid.Column="2" AutomationProperties.Name="Receiver mode">
+                                    <x:String>Private networks</x:String>
+                                    <x:String>Simulate Wi-Fi</x:String>
+                                    <x:String>Simulate offline</x:String>
+                                    <x:String>Simulate port conflict</x:String>
                                 </ComboBox>
                             </Grid>
-                        <Grid Style="{StaticResource Tile}" ColumnDefinitions="Auto,*,Auto">
+                        <Grid x:Name="SimulatedResponse" Style="{StaticResource Tile}" ColumnDefinitions="Auto,*,Auto">
                                 <Border Width="38" Height="38" CornerRadius="19" Background="{ThemeResource TDRail}">
                                     <FontIcon Glyph="&#xE8EA;" Foreground="{ThemeResource TDAccent}" FontSize="18" />
                                 </Border>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                    <TextBlock Text="Phone response" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <TextBlock Text="Sample phone response" FontWeight="SemiBold" TextWrapping="Wrap" />
                                     <TextBlock x:Name="PeerDetail" Text="Stop replies to preview a timeout after eight seconds." Style="{StaticResource Detail}" />
                                 </StackPanel>
                                 <Button Grid.Column="2" x:Name="Stall" Content="Stop replies" Style="{StaticResource Pill}" />

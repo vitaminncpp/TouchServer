@@ -50,10 +50,10 @@ if ($Job -ne 'Package') {
     $buildOptions = @()
     switch ($Job) {
         'Transport' {
-            $source = Join-Path $root 'tests/quic'
-            $build = Join-Path $root "artifacts/q-$arch"
+            $source = Join-Path $root 'native/windows'
+            $build = Join-Path $root "artifacts/listener-$arch"
             $prefix = 'quic-'
-            $options = @()
+            $options = @('-DTD_NETWORK_TESTS=ON')
         }
         { $_ -in 'Qualification','Protocol' } {
             $source = Join-Path $root 'tests/qualification'

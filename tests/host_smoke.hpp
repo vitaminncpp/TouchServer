@@ -49,6 +49,34 @@ namespace winrt::TouchDroid::implementation
                     !host.snapshot().pairing_seconds, "new profile preferences");
                 check(window.profile_ && window.profile_->save(phone, {"Synthetic tablet", 17}),
                     "save a synthetic offline record");
+                auto preview = addressData(window.displayedAddress());
+                auto copied = co_await preview.GetView().GetTextAsync();
+                check(copied == L"192.0.2.24" && std::wstring_view(window.Subtitle().Text()).find(std::wstring_view(copied)) != std::wstring_view::npos,
+                    "Copy IP data matches the displayed preview without writing the clipboard");
+                window.NetworkChoice().SelectedIndex(0);
+                for (int i = 0; i < 240 && window.link_.state == touchdroid::windows::LinkState::searching; ++i) {
+                    co_await std::chrono::milliseconds(25);
+                    co_await ui;
+                }
+                if (window.exiting_) { fclose(log); co_return; }
+                using namespace touchdroid::windows;
+                bool unavailable = window.link_.state == LinkState::no_private_network;
+                check(!window.simulation_ && window.listener_ && (unavailable ?
+                    (!window.CopyIP().IsEnabled() && window.displayedAddress().empty() &&
+                     !window.link_.port && window.link_.discovery == Publication::off) :
+                    (window.link_.state == LinkState::listening && window.CopyIP().IsEnabled() &&
+                     window.link_.port == 5480 && !window.displayedAddress().empty())),
+                    unavailable ? "public-only host stays offline without discovery or Copy IP" :
+                    "private listener uses bound address and UDP 5480");
+                SendMessageW(handle, WM_POWERBROADCAST, PBT_APMSUSPEND, 0);
+                check(window.suspended_ && !window.listener_ && !host.snapshot().listening(),
+                    "suspend releases the live network worker");
+                SendMessageW(handle, WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC, 0);
+                check(!window.suspended_ && window.listener_ && host.snapshot().controller == Controller::none,
+                    "resume rechecks eligibility without a controller");
+                window.NetworkChoice().SelectedIndex(1);
+                check(window.simulation_ && !window.listener_ && host.snapshot().can_admit(),
+                    "simulation tears down live listener");
                 window.changeGrants(0);
                 window.togglePause();
                 window.toggleSmooth(true);

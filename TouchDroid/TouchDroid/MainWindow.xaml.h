@@ -3,6 +3,7 @@
 #include "MainWindow.g.h"
 #include <touchdroid/host.hpp>
 #include <touchdroid/profile.hpp>
+#include <touchdroid/network.hpp>
 #include <winrt/Windows.ApplicationModel.h>
 #include <array>
 #include <memory>
@@ -34,6 +35,19 @@ namespace winrt::TouchDroid::implementation
         void rememberSample();
         void saveSetting(wchar_t const* key, bool value);
         void checkIdentity();
+        void bindNetwork();
+        void refreshNetwork();
+        void syncNetwork();
+        void renderNetwork();
+        hstring networkReason() const;
+        hstring displayedAddress() const;
+        void stopNetwork();
+        std::unique_ptr<touchdroid::windows::Listener> listener_;
+        touchdroid::windows::Link link_;
+        winrt::event_token networkChanged_{};
+        bool suspended_{};
+        bool simulation_{};
+        bool prefer6_{};
         void observeSession();
         void installTray();
         friend struct HostSmoke;

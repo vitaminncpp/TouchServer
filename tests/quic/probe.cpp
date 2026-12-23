@@ -113,23 +113,32 @@ ngtcp2_cid random_id() {
 
 struct Socket {
     SOCKET handle = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    sockaddr_in address{};
+    sockaddr_storage address{};
+    int length = sizeof(sockaddr_in);
 
     Socket() = default;
     Socket(const Socket&) = delete;
     ~Socket() { if (handle != INVALID_SOCKET) closesocket(handle); }
 
-    void bind_local() {
-        address.sin_family = AF_INET;
-        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        int size = sizeof(address);
+    void bind_local(bool ipv6) {
+        if (ipv6) {
+            closesocket(handle);
+            handle = socket(AF_INET6, SOCK_DGRAM, IPPROTO_UDP);
+            length = sizeof(sockaddr_in6);
+            address.ss_family = AF_INET6;
+            reinterpret_cast<sockaddr_in6&>(address).sin6_addr = in6addr_loopback;
+        } else {
+            address.ss_family = AF_INET;
+            reinterpret_cast<sockaddr_in&>(address).sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        }
+        int size = length;
         auto addr = reinterpret_cast<sockaddr*>(&address);
         require(handle != INVALID_SOCKET && bind(handle, addr, size) == 0 &&
                 getsockname(handle, addr, &size) == 0, "bind loopback");
     }
 
     ngtcp2_addr endpoint() {
-        return {reinterpret_cast<sockaddr*>(&address), sizeof(address)};
+        return {reinterpret_cast<sockaddr*>(&address), static_cast<ngtcp2_socklen>(length)};
     }
 };
 
@@ -147,10 +156,10 @@ struct Endpoint {
     unsigned received = 0;
     bool confirmed = false;
 
-    Endpoint(SSL_CTX* ctx, const Identity& local, Pin expected)
+    Endpoint(SSL_CTX* ctx, const Identity& local, Pin expected, bool ipv6 = false)
         : auth{{}, nullptr, local, expected}, tls(SSL_new(ctx)) {
         require(tls != nullptr, "TLS object");
-        udp.bind_local();
+        udp.bind_local(ipv6);
         auth.ref = {[](ngtcp2_crypto_conn_ref* ref) {
             return static_cast<Authentication*>(ref->user_data)->connection;
         }, &auth};
@@ -373,11 +382,19 @@ void scenario(std::string_view test) {
 }
 } // namespace probe
 
+#ifdef TD_NETWORK_TESTS
+#include "listener_tests.hpp"
+#endif
+
 int main(int argc, char** argv) {
     WSADATA data{};
     if (argc != 2 || WSAStartup(MAKEWORD(2, 2), &data) != 0) return 2;
     int result = 0;
     try {
+#ifdef TD_NETWORK_TESTS
+        if (std::string_view(argv[1]).substr(0, 4) == "net-") network_test(argv[1]);
+        else
+#endif
         probe::scenario(argv[1]);
     } catch (const std::exception& error) {
         std::fprintf(stderr, "Probe failed: %s\n", error.what());

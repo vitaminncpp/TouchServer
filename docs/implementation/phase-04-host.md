@@ -2,7 +2,9 @@
 
 [Desktop checklist](desktop-implementation-plan.md#phase-04-build-the-windows-application-host-and-local-controls) · [WinUI window](../../TouchDroid/TouchDroid/MainWindow.xaml) · [Host model](../../native/receiver/include/touchdroid/host.hpp)
 
-**The simulated host passed the Phase 04 checks on x64 Windows 10.** The test peer was the in-process Phase 04 sample phone. The simulation uses documentation addresses, a five-minute pairing preview without credentials, and an unmeasured latency value. The package opens no receiver socket and performs no remote input or clipboard operations. Copy IP is a local, user-initiated copy of the sample address. Firewall verification, real enrollment and Android interoperability remain open.
+**The simulated host passed the Phase 04 checks on x64 Windows 10.** The test peer was the in-process Phase 04 sample phone. The simulation uses documentation addresses, a five-minute pairing preview without credentials, and an unmeasured latency value. The Phase 04 package opens no receiver socket and performs no remote input or clipboard operations. Copy IP is a local, user-initiated copy of the sample address. Firewall verification, real enrollment and Android interoperability remain open.
+
+The [Phase 06 package](phase-06-network.md) now starts in private network mode. Select a simulation in Settings to reproduce the original sample workflow.
 
 ## Evidence
 

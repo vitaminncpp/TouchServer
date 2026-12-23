@@ -16,6 +16,8 @@
 
 ## Shared protocol and transport
 
+The [Phase 06 Windows preview](phase-06-network.md) builds the [pinned transport libraries](../../native/windows/quic-dependencies.cmake) statically for QUIC. Windows loopback passed. Release selection still requires the physical Android and Windows target matrix.
+
 | Responsibility | Status | API or library | Decision criteria |
 | --- | --- | --- | --- |
 | Wire encoding | [Windows tested](phase-02-enrollment.md#serialization) | protoc 37.1 with C++ lite 7.37.1 and explicit [proto3 field presence](https://protobuf.dev/programming-guides/proto3/) | Maintain one schema for the [24 message kinds](../specifications/protocol-specification.md#message-registry). Pin generator and C++ runtime to an [exact matching release](https://protobuf.dev/support/cross-version-runtime-guarantee/). |

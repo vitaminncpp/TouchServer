@@ -2,7 +2,7 @@
 
 [Desktop plan](desktop-implementation-plan.md#phase-02-qualify-dependencies-before-committing-to-the-stack) · [Probe source](../../tests/quic/probe.cpp) · [CNG fixture](../../tests/quic/identity.cpp)
 
-**Decision — keep evaluating ngtcp2 with BoringSSL.** The two Windows endpoints can complete fresh, mutually authenticated QUIC v1 handshakes over IPv4 loopback and exchange the required transport payloads. Android Keystore interoperability, Windows build 17763 and native ARM64 execution remain open. No candidate library is linked into the packaged app.
+**Decision — keep evaluating ngtcp2 with BoringSSL.** The two Windows endpoints can complete fresh, mutually authenticated QUIC v1 handshakes over IPv4 loopback and exchange the required transport payloads. Android Keystore interoperability, Windows build 17763 and native ARM64 execution remain open. Phase 02 ran outside the app. The [Phase 06 Windows preview](phase-06-network.md) now links these pinned libraries.
 
 ## Reproduce
 
@@ -14,7 +14,7 @@ Use the [Phase 01 tools](phase-01-build.md#prerequisites) and PowerShell 7 from 
 ./tools/build-desktop.ps1 -Job Transport -Platform ARM64 -Configuration Release
 ```
 
-Only the explicit Transport job configures the [standalone CMake project](../../tests/quic/CMakeLists.txt). The first configure downloads both archives from GitHub and verifies SHA-256 before extraction. For offline setup put matching `ngtcp2.tar.gz` and `boringssl.tar.gz` in `artifacts/qualification/`. Build trees are under `artifacts/q-<architecture>` with Win32 for x86. Local logs are in `artifacts/<platform>-Release/quic-*.log`.
+The Transport job enables the [original probes](../../tests/quic/CMakeLists.txt) and the Phase 06 listener tests in the [Windows build](../../native/windows/CMakeLists.txt). The first configure downloads both archives from GitHub and verifies SHA-256 before extraction. For offline setup put matching `ngtcp2.tar.gz` and `boringssl.tar.gz` in `artifacts/qualification/`. Build trees are under `artifacts/listener-<architecture>` with Win32 for x86. Local logs are in `artifacts/<platform>-Release/quic-*.log`.
 
 | Source | License | Archive SHA-256 |
 | --- | --- | --- |

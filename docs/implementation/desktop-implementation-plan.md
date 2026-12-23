@@ -1,8 +1,8 @@
 # TouchDroid Desktop implementation plan
 
-[Implementation guide](README.md) · Windows receiver · Version 1.0 · **Phase 05 implemented, two-profile verification open · Phase 02 hardware checks open**
+[Implementation guide](README.md) · Windows receiver · Version 1.0 · **Phase 06 desktop listener implemented · AC-02 field checks and Phase 02 and 05 verification open**
 
-The [WinUI solution](../../TouchDroid.slnx) targets x86, x64 and ARM64. The [main window](../../TouchDroid/TouchDroid/MainWindow.xaml) runs a simulated receiver in the signed-in user's desktop session. Leave the original TouchServer repository and its listeners out of the build.
+The [WinUI solution](../../TouchDroid.slnx) targets x86, x64 and ARM64. The [main window](../../TouchDroid/TouchDroid/MainWindow.xaml) runs a private-network receiver with an optional simulation in the signed-in user's desktop session. Leave the original TouchServer repository and its listeners out of the build.
 
 ## How to track progress
 
@@ -117,13 +117,15 @@ Use the [library evaluation criteria](technology-stack.md#shared-protocol-and-tr
 
 ## Phase 06. Bring up private-network listening and discovery
 
+[Phase 06 network matrix](phase-06-network.md) · Local x64 checks passed. The host had only a public profile. Firewall decisions, mixed networks and DNS-SD transitions used controlled fixtures. Live registration, firewall scope and service removal need a private LAN. No authorized Android peer was available.
+
 - [ ] **06.1 Select and monitor eligible interfaces.**
-  - [ ] Resolve Windows network profiles, local addresses and IPv6 scope. Exclude ineligible interfaces and handle simultaneous private and public adapters.
-  - [ ] Bind the actual QUIC listener on UDP 5480 by default. Report no eligible network and address-in-use failures separately. Do not start a legacy or TCP listener.
+  - [x] Resolve Windows network profiles, local addresses and IPv6 scope. Exclude ineligible interfaces and handle simultaneous private and public adapters.
+  - [x] Bind the actual QUIC listener on UDP 5480 by default. Report no eligible network and address-in-use failures separately. Do not start a legacy or TCP listener.
   - [ ] Inspect the effective firewall scope for the selected listener. Distinguish verified, blocked and unknown states without silently changing firewall policy.
 - [ ] **06.2 Publish and withdraw the service.**
   - [ ] Register the [DNS-SD records](../protocols/device-discovery.md#desktop-advertisement) only after binding succeeds. Update pairing availability and receiver state without publishing device secrets.
-  - [ ] Display the selected address, network, UDP port and firewall status. Verify Copy IP returns the displayed address.
+  - [x] Display the selected address, network, UDP port and firewall status. Verify Copy IP returns the displayed address.
   - [ ] On interface loss, profile change or exit, invalidate affected connections, withdraw stale records and re-evaluate eligibility before advertising again.
 - [ ] **06.3 Test reachability independently of trust.**
   - [ ] Confirm discovery on IPv4 and IPv6 with a phone. Block multicast while retaining unicast and verify that the advertised endpoint remains reachable by direct address.
