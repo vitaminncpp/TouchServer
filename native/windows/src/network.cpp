@@ -329,9 +329,9 @@ int Socket::read(sockaddr_storage& source, unsigned char* data, int capacity) {
     return 0;
 }
 
-void Socket::send(sockaddr_storage const& destination, unsigned char const* data, int length) {
-    sendto(fd_, reinterpret_cast<char const*>(data), length, 0,
-        reinterpret_cast<sockaddr const*>(&destination), local.length());
+bool Socket::send(sockaddr_storage const& destination, unsigned char const* data, int length) {
+    return sendto(fd_, reinterpret_cast<char const*>(data), length, 0,
+        reinterpret_cast<sockaddr const*>(&destination), local.length()) == length;
 }
 } // namespace touchdroid::windows::network
 
@@ -357,13 +357,28 @@ struct Listener::Worker {
         std::uint64_t attempt_id{};
         unsigned grants{};
     };
+    struct PeerCommand {
+        enum class Kind { block, updated, forgotten };
+        Kind kind{};
+        Profile::Id pin{};
+        unsigned grants{};
+        std::uint64_t code{};
+    };
     std::shared_ptr<Profile> profile;
     std::function<void()> notify;
     std::shared_ptr<Platform> platform;
+    SessionConfig session_config;
     std::mutex mutex;
     std::condition_variable wake;
     bool stop{}, recheck{}, busy{};
+    std::uint64_t stop_code{receiver::session::close_normal};
     bool req_open{}, req_close{};
+    std::optional<std::uint64_t> req_disconnect;
+    std::vector<PeerCommand> req_peer_cmds;
+    // Keep cancellations visible to the input thread while the listener
+    // processes the command batch outside the mutex.
+    std::optional<std::uint64_t> do_disconnect;
+    std::vector<PeerCommand> do_peer_cmds;
     std::optional<ApprovalRequest> req_approve;
     std::optional<std::uint64_t> req_deny;
     bool last_open_ok{};
@@ -372,29 +387,46 @@ struct Listener::Worker {
     steady_clock::time_point open_until{};
     Link current;
     PairingView current_pairing;
+    receiver::SessionView current_session;
     std::thread thread;
 
-    Worker(std::shared_ptr<Profile> p, std::function<void()> callback, std::shared_ptr<Platform> environment)
-        : profile(std::move(p)), notify(std::move(callback)), platform(std::move(environment)), thread([this] { run(); }) {}
-    ~Worker() {
+    Worker(std::shared_ptr<Profile> p, std::function<void()> callback,
+           std::shared_ptr<Platform> environment, SessionConfig cfg)
+        : profile(std::move(p)), notify(std::move(callback)),
+          platform(std::move(environment)), session_config(std::move(cfg)),
+          thread([this] { run(); }) {}
+    void request_stop(std::uint64_t code) {
         {
             std::lock_guard lock(mutex);
+            if (stop) return;
+            stop_code = code;
             stop = true;
         }
         wake.notify_all();
+    }
+    ~Worker() {
+        request_stop(receiver::session::close_normal);
         thread.join();
     }
 
-    void publish(Link const& next, PairingView const& pair_next, bool pair_changed) {
+    static bool same_session(receiver::SessionView const& a, receiver::SessionView const& b) noexcept {
+        return a.state == b.state && a.generation == b.generation && a.peer_id == b.peer_id &&
+            a.peer_label == b.peer_label && a.peer_address == b.peer_address &&
+            a.features == b.features && a.grants == b.grants && a.rtt_ms == b.rtt_ms;
+    }
+
+    void publish(Link const& next, PairingView const& pair_next, bool pair_changed,
+                 receiver::SessionView const& sess_next, bool sess_changed) {
         bool link_changed = false;
         {
             std::lock_guard lock(mutex);
             if (stop || recheck) return;
             link_changed = next.state != current.state || next.generation != current.generation ||
                 next.discovery != current.discovery || next.firewall != current.firewall;
-            if (!link_changed && !pair_changed) return;
+            if (!link_changed && !pair_changed && !sess_changed) return;
             current = next;
             current_pairing = pair_next;
+            current_session = sess_next;
         }
         notify();
     }
@@ -409,7 +441,7 @@ struct Listener::Worker {
         } catch (...) {
             Link failed;
             failed.state = LinkState::failed;
-            publish(failed, PairingView{}, true);
+            publish(failed, PairingView{}, true, receiver::SessionView{}, true);
         }
         if (sockets) WSACleanup();
         if (SUCCEEDED(hr)) CoUninitialize();
@@ -424,21 +456,28 @@ struct Listener::Worker {
         Adapter selected;
         Link status;
         pairing::Window window;
-        bool legacy_pairing{}, occupied{};
-        bool active_pair_flag{};
+        bool legacy_pairing{}, legacy_busy{}, occupied{};
+        bool active_pair_flag{}, active_busy_flag{};
         bool pairing_dirty = true;
+        bool session_dirty = true;
         int last_pair_sec = -1, last_cool_sec = -1;
         PairingPhase last_phase = PairingPhase::closed;
         std::uint64_t last_attempt = 0;
         unsigned last_failures = 0;
+        receiver::SessionView last_session;
         auto probe = steady_clock::now();
         auto policy = probe, retry = probe;
         std::vector<std::unique_ptr<Socket>> udp;
         std::unique_ptr<Quic> service;
         std::unique_ptr<Announcement> dns;
 
-        auto clear = [&] {
-            if (service) service->close_all_pairing(pairing::close_paused);
+        auto clear = [&](std::uint64_t session_code = receiver::session::close_paused) {
+            if (service) {
+                service->close_all_sessions(session_code);
+                service->close_all_pairing(pairing::close_paused);
+                // Flush best-effort close packets before tearing down sockets.
+                for (auto& socket : udp) service->pump(*socket);
+            }
             window.close();
             dns.reset();
             service.reset();
@@ -448,9 +487,10 @@ struct Listener::Worker {
             status = {};
             status.generation = next;
             pairing_dirty = true;
+            session_dirty = true;
             std::lock_guard lock(mutex);
             open_until = {};
-            legacy_pairing = occupied = busy = active_pair_flag = false;
+            legacy_pairing = legacy_busy = occupied = busy = active_pair_flag = active_busy_flag = false;
         };
 
         auto host_for_qr = [&]() -> std::string {
@@ -460,29 +500,40 @@ struct Listener::Worker {
 
         for (;;) {
             bool forced{}, changed{}, do_open{}, do_close{};
+            std::uint64_t batch_seq{};
             std::optional<ApprovalRequest> do_approve;
             std::optional<std::uint64_t> do_deny;
             {
                 std::unique_lock lock(mutex);
                 wake.wait_for(lock, service ? 10ms : 250ms, [&] {
-                    return stop || recheck || req_open || req_close || req_approve.has_value() ||
-                        req_deny.has_value() || (steady_clock::now() < open_until) != legacy_pairing ||
-                        busy != occupied;
+                    return stop || recheck || req_open || req_close ||
+                        req_disconnect.has_value() || !req_peer_cmds.empty() ||
+                        req_approve.has_value() || req_deny.has_value() ||
+                        (steady_clock::now() < open_until) != legacy_pairing ||
+                        busy != legacy_busy;
                 });
                 if (stop) {
-                    if (service) service->close_all_pairing(pairing::close_paused);
+                    lock.unlock(); // A finishing input worker can still check local policy.
+                    if (service) {
+                        service->close_all_sessions(stop_code);
+                        service->close_all_pairing(pairing::close_paused);
+                        for (auto& socket : udp) service->pump(*socket);
+                    }
                     window.close();
                     break;
                 }
+                batch_seq = command_seq;
                 forced = std::exchange(recheck, false);
                 do_open = std::exchange(req_open, false);
                 do_close = std::exchange(req_close, false);
+                do_disconnect = std::exchange(req_disconnect, std::nullopt);
+                do_peer_cmds = std::exchange(req_peer_cmds, {});
                 do_approve = std::exchange(req_approve, std::nullopt);
                 do_deny = std::exchange(req_deny, std::nullopt);
                 bool open = steady_clock::now() < open_until;
-                if (open != legacy_pairing || busy != occupied) {
+                if (open != legacy_pairing || busy != legacy_busy) {
                     legacy_pairing = open;
-                    occupied = busy;
+                    legacy_busy = busy;
                     changed = true;
                 }
             }
@@ -490,13 +541,16 @@ struct Listener::Worker {
             try {
                 if (forced) {
                     clear();
-                    publish(status, window.view(time), true);
+                    publish(status, window.view(time), true, receiver::SessionView{}, true);
                 }
                 if (forced || time >= probe) {
                     probe = time + seconds(2);
                     auto next = select_private(platform->adapters());
                     if (!(next == selected) || !service) {
-                        if (service) { clear(); publish(status, window.view(time), true); }
+                        if (service) {
+                            clear();
+                            publish(status, window.view(time), true, receiver::SessionView{}, true);
+                        }
                         status.state = LinkState::no_private_network;
                         if (next.up) {
                             selected = next;
@@ -515,17 +569,71 @@ struct Listener::Worker {
                                 udp.push_back(std::move(socket));
                             }
                             if (!udp.empty()) {
-                                service = std::make_unique<Quic>(*profile, window, desktop_name, [&] {
-                                    pairing_dirty = true;
-                                });
                                 status.ipv4 = selected.v4.text();
                                 status.ipv6 = selected.v6.text();
                                 status.state = LinkState::listening;
                                 ++status.generation;
+                                Quic::ControlHooks hooks;
+                                hooks.implemented_features = session_config.implemented_features;
+                                hooks.network_generation = status.generation;
+                                hooks.session_changed = [&] { session_dirty = true; };
+                                hooks.on_simulated_input = session_config.on_simulated_input;
+                                hooks.on_release_owned = session_config.on_release_owned;
+                                hooks.on_cancel_clipboard = session_config.on_cancel_clipboard;
+                                hooks.input_sink_factory = session_config.input_sink_factory;
+                                hooks.input_cancelled = [this](Profile::Id const& pin)
+                                        -> std::optional<std::uint64_t> {
+                                    std::lock_guard lock(mutex);
+                                    if (stop) return stop_code;
+                                    if (do_disconnect) return do_disconnect;
+                                    if (req_disconnect) return req_disconnect;
+                                    for (auto const* batch : {&do_peer_cmds, &req_peer_cmds}) {
+                                        for (auto const& cmd : *batch) {
+                                            if (cmd.pin != pin) continue;
+                                            if (cmd.kind == PeerCommand::Kind::block) return cmd.code;
+                                            if (cmd.kind == PeerCommand::Kind::forgotten)
+                                                return receiver::session::close_revoked;
+                                        }
+                                    }
+                                    return std::nullopt;
+                                };
+                                service = std::make_unique<Quic>(*profile, window, desktop_name, [&] {
+                                    pairing_dirty = true;
+                                }, std::move(hooks));
                                 policy = retry = time;
                             }
                         }
                     }
+                }
+
+                // Process explicit local session and peer commands synchronously on the worker.
+                if (do_disconnect && service) {
+                    service->close_session(*do_disconnect);
+                    for (auto& socket : udp) service->pump(*socket);
+                    session_dirty = true;
+                    changed = true;
+                }
+                const bool handled_peers = !do_peer_cmds.empty();
+                if (handled_peers) {
+                    for (auto const& cmd : do_peer_cmds) {
+                        if (cmd.kind == PeerCommand::Kind::block) {
+                            profile->set_pin_blocked(cmd.pin, true);
+                            if (service) service->close_session_if_peer(cmd.pin, cmd.code);
+                        } else if (cmd.kind == PeerCommand::Kind::updated) {
+                            if (service) service->close_session_if_grants_changed(cmd.pin, cmd.grants);
+                        } else if (cmd.kind == PeerCommand::Kind::forgotten) {
+                            if (service) service->close_session_if_peer(cmd.pin, receiver::session::close_revoked);
+                        }
+                    }
+                    if (service) for (auto& socket : udp) service->pump(*socket);
+                    session_dirty = true;
+                    changed = true;
+                }
+
+                if (do_disconnect || handled_peers) {
+                    std::lock_guard lock(mutex);
+                    do_disconnect.reset();
+                    do_peer_cmds.clear();
                 }
 
                 // Process explicit local pairing commands.
@@ -538,8 +646,6 @@ struct Listener::Worker {
                     }
                     std::lock_guard lock(mutex);
                     last_open_ok = ok;
-                    handled_seq = command_seq;
-                    wake.notify_all();
                 }
                 if (do_close) {
                     if (service) service->close_all_pairing(pairing::close_auth_failed);
@@ -560,19 +666,26 @@ struct Listener::Worker {
                     if (service && profile->ready() && do_approve->grants <= 127 &&
                         window.can_approve(time, do_approve->attempt_id, peer_id, label)) {
                         if (profile->save(peer_id, {label, do_approve->grants})) {
+                            // Re-pairing that changes active grants invalidates the active session.
+                            service->close_session_if_grants_changed(peer_id, do_approve->grants);
                             ok = service->send_paired(do_approve->attempt_id, desktop_name);
                             window.consume(do_approve->attempt_id);
                         } else {
                             // Never send Paired or consume trust on persistence failure.
+                            service->close_session_if_peer(peer_id, receiver::session::close_failure);
                             service->close_attempt(do_approve->attempt_id, pairing::close_failure);
                             window.cancel_pending(do_approve->attempt_id);
                         }
                         pairing_dirty = true;
+                        session_dirty = true;
                         changed = true;
                     }
                     std::lock_guard lock(mutex);
                     last_approve_ok = ok;
-                    handled_seq = command_seq;
+                }
+                if (do_open || do_approve || handled_peers) {
+                    std::lock_guard lock(mutex);
+                    handled_seq = (std::max)(handled_seq, batch_seq);
                     wake.notify_all();
                 }
 
@@ -588,9 +701,17 @@ struct Listener::Worker {
                     changed = true;
                 }
 
+                if (service) {
+                    if (!profile->ready()) throw std::runtime_error("Certificate expired");
+                    for (auto& socket : udp) service->pump(*socket);
+                }
+
+                // Drive DNS-SD busy directly from slot ownership on the worker.
+                occupied = legacy_busy || (service && service->session_occupied());
                 bool effective_pair = window.is_open(time) || legacy_pairing;
-                if (effective_pair != active_pair_flag) {
+                if (effective_pair != active_pair_flag || occupied != active_busy_flag) {
                     active_pair_flag = effective_pair;
+                    active_busy_flag = occupied;
                     changed = true;
                 }
                 if (changed && service) {
@@ -600,17 +721,15 @@ struct Listener::Worker {
                     retry = time;
                 }
                 if (service) {
-                    if (!profile->ready()) throw std::runtime_error("Certificate expired");
                     if (time >= policy) {
                         status.firewall = platform->firewall(selected, status.port);
                         policy = time + seconds(30);
                     }
                     if (time >= retry && (!dns || dns->status() == Publication::failed)) {
-                        dns = platform->publish(selected, records(computer, status.port, active_pair_flag, occupied));
+                        dns = platform->publish(selected, records(computer, status.port, active_pair_flag, active_busy_flag));
                         retry = time + seconds(30);
                     }
                     status.discovery = dns ? dns->status() : Publication::off;
-                    for (auto& socket : udp) service->pump(*socket);
                 }
 
                 auto pv = window.view(time);
@@ -626,11 +745,19 @@ struct Listener::Worker {
                     last_failures = pv.failures;
                     last_attempt = pv.pending ? pv.pending->attempt_id : 0;
                 }
-                publish(status, pv, pv_changed);
+
+                auto sv = service ? service->session_snapshot() : receiver::SessionView{};
+                bool sv_changed = session_dirty || !same_session(sv, last_session);
+                if (sv_changed) {
+                    session_dirty = false;
+                    last_session = sv;
+                }
+
+                publish(status, pv, pv_changed, sv, sv_changed);
             } catch (...) {
                 clear();
                 status.state = LinkState::failed;
-                publish(status, window.view(time), true);
+                publish(status, window.view(time), true, receiver::SessionView{}, true);
                 probe = time + seconds(2);
             }
         }
@@ -638,11 +765,15 @@ struct Listener::Worker {
 };
 
 Listener::Listener(std::shared_ptr<Profile> profile, std::function<void()> callback)
-    : Listener(std::move(profile), std::move(callback), std::make_shared<Platform>()) {}
+    : Listener(std::move(profile), std::move(callback), std::make_shared<Platform>(), SessionConfig{}) {}
 Listener::Listener(std::shared_ptr<Profile> profile, std::function<void()> callback,
-                   std::shared_ptr<Platform> platform)
-    : worker_(std::make_unique<Worker>(std::move(profile), std::move(callback), std::move(platform))) {}
+                   std::shared_ptr<Platform> platform, SessionConfig config)
+    : worker_(std::make_unique<Worker>(std::move(profile), std::move(callback),
+                                       std::move(platform), std::move(config))) {}
 Listener::~Listener() = default;
+void Listener::stop_for_pause() {
+    worker_->request_stop(receiver::session::close_paused);
+}
 Link Listener::snapshot() const {
     std::lock_guard lock(worker_->mutex);
     return worker_->current;
@@ -650,6 +781,37 @@ Link Listener::snapshot() const {
 PairingView Listener::pairing_snapshot() const {
     std::lock_guard lock(worker_->mutex);
     return worker_->current_pairing;
+}
+receiver::SessionView Listener::session_snapshot() const {
+    std::lock_guard lock(worker_->mutex);
+    return worker_->current_session;
+}
+void Listener::disconnect_session(std::uint64_t code) {
+    std::lock_guard lock(worker_->mutex);
+    worker_->req_disconnect = code;
+    worker_->wake.notify_all();
+}
+void Listener::block_peer(Profile::Id const& pin, std::uint64_t code) {
+    std::unique_lock lock(worker_->mutex);
+    if (worker_->stop) return;
+    auto target = ++worker_->command_seq;
+    worker_->req_peer_cmds.push_back({Worker::PeerCommand::Kind::block, pin, 0, code});
+    worker_->wake.notify_all();
+    worker_->wake.wait(lock, [&] { return worker_->stop || worker_->handled_seq >= target; });
+}
+void Listener::notify_peer_updated(Profile::Id const& pin, unsigned grants) {
+    std::lock_guard lock(worker_->mutex);
+    if (worker_->stop) return;
+    ++worker_->command_seq;
+    worker_->req_peer_cmds.push_back({Worker::PeerCommand::Kind::updated, pin, grants, 0});
+    worker_->wake.notify_all();
+}
+void Listener::notify_peer_forgotten(Profile::Id const& pin) {
+    std::lock_guard lock(worker_->mutex);
+    if (worker_->stop) return;
+    ++worker_->command_seq;
+    worker_->req_peer_cmds.push_back({Worker::PeerCommand::Kind::forgotten, pin, 0, 0});
+    worker_->wake.notify_all();
 }
 bool Listener::open_pairing() {
     std::unique_lock lock(worker_->mutex);

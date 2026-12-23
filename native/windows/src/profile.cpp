@@ -8,6 +8,8 @@
 #include <touchdroid/profile.hpp>
 #include <algorithm>
 #include <cstring>
+#include <mutex>
+#include <set>
 #include <stdexcept>
 #include <utility>
 
@@ -228,6 +230,7 @@ struct Reader {
 } // namespace
 
 struct Profile::Storage {
+    mutable std::recursive_mutex mutex;
     File lease;
     Path path;
     Key key;
@@ -235,6 +238,12 @@ struct Profile::Storage {
     Bytes der;
     Id id{};
     Records records;
+    std::set<Id> blocked_pins;
+    bool storage_failed{};
+
+    bool is_ready_locked() const noexcept {
+        return CertVerifyTimeValidity(nullptr, cert->pCertInfo) == 0;
+    }
 
     void persist(Cert const& leaf, Records const& peers) const {
         Bytes out(std::begin(version), std::end(version));
@@ -300,10 +309,12 @@ Profile::Profile(Path directory, std::wstring name) : store_(std::make_unique<St
 Profile::~Profile() = default;
 
 bool Profile::ready() const noexcept {
-    return CertVerifyTimeValidity(nullptr, store_->cert->pCertInfo) == 0;
+    std::lock_guard lock(store_->mutex);
+    return store_->is_ready_locked();
 }
 
 bool Profile::renew() {
+    std::lock_guard lock(store_->mutex);
     try {
         auto next = issue(store_->key);
         require(validate(store_->key, next) == store_->id);
@@ -311,54 +322,103 @@ bool Profile::renew() {
         store_->persist(next, store_->records);
         store_->cert = std::move(next);
         store_->der.swap(der);
+        if (store_->blocked_pins.empty()) store_->storage_failed = false;
         return true;
-    } catch (...) { return false; }
+    } catch (...) {
+        store_->storage_failed = true;
+        return false;
+    }
 }
 
 Profile::Id Profile::device_id() const { return store_->id; }
 
 Profile::Bytes const& Profile::certificate() const {
-    require(ready());
+    std::lock_guard lock(store_->mutex);
+    require(store_->is_ready_locked());
     return store_->der;
 }
 
 std::array<std::uint8_t, 64> Profile::sign_digest(Id const& digest) const {
-    require(ready());
+    std::lock_guard lock(store_->mutex);
+    require(store_->is_ready_locked());
     return store_->key.sign(digest);
 }
 
 Profile::Records const& Profile::peers() const {
-    require(ready());
+    std::lock_guard lock(store_->mutex);
+    require(store_->is_ready_locked());
+    return store_->records;
+}
+
+Profile::Records Profile::peers_snapshot() const {
+    std::lock_guard lock(store_->mutex);
+    require(store_->is_ready_locked());
     return store_->records;
 }
 
 std::optional<Profile::Record> Profile::find(Id const& pin) const {
-    if (!ready()) return std::nullopt;
+    std::lock_guard lock(store_->mutex);
+    if (!store_->is_ready_locked()) return std::nullopt;
+    if (store_->blocked_pins.count(pin)) return std::nullopt;
     auto it = store_->records.find(pin);
     if (it == store_->records.end()) return std::nullopt;
     return it->second;
 }
 
 bool Profile::save(Id const& pin, Record const& record) {
-    if (!ready() || !valid(record)) return false;
+    std::lock_guard lock(store_->mutex);
+    if (!store_->is_ready_locked() || !valid(record)) return false;
     try {
         auto next = store_->records;
         next.insert_or_assign(pin, record);
         if (next.size() > max_peers) return false;
         store_->persist(store_->cert, next);
         store_->records.swap(next);
+        store_->blocked_pins.erase(pin);
+        store_->storage_failed = false;
         return true;
-    } catch (...) { return false; }
+    } catch (...) {
+        // Keep the affected pin blocked until persistence succeeds or restarts.
+        store_->blocked_pins.insert(pin);
+        store_->storage_failed = true;
+        return false;
+    }
 }
 
 bool Profile::forget(Id const& pin) {
-    if (!ready()) return false;
+    std::lock_guard lock(store_->mutex);
+    if (!store_->is_ready_locked()) return false;
     try {
         auto next = store_->records;
-        if (!next.erase(pin)) return true;
+        if (!next.erase(pin)) {
+            store_->blocked_pins.erase(pin);
+            return true;
+        }
         store_->persist(store_->cert, next);
         store_->records.swap(next);
+        store_->blocked_pins.erase(pin);
+        store_->storage_failed = false;
         return true;
-    } catch (...) { return false; }
+    } catch (...) {
+        store_->blocked_pins.insert(pin);
+        store_->storage_failed = true;
+        return false;
+    }
+}
+
+void Profile::set_pin_blocked(Id const& id, bool blocked) {
+    std::lock_guard lock(store_->mutex);
+    if (blocked) store_->blocked_pins.insert(id);
+    else store_->blocked_pins.erase(id);
+}
+
+bool Profile::is_pin_blocked(Id const& id) const noexcept {
+    std::lock_guard lock(store_->mutex);
+    return store_->blocked_pins.count(id) != 0;
+}
+
+bool Profile::storage_healthy() const noexcept {
+    std::lock_guard lock(store_->mutex);
+    return !store_->storage_failed;
 }
 } // namespace touchdroid::windows

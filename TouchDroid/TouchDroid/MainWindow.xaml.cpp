@@ -342,6 +342,11 @@ namespace winrt::TouchDroid::implementation
         click(CopyIP(), [](auto& w) { w.copyAddress(); });
         click(Pause(), [](auto& w) { w.togglePause(); });
         click(SessionAction(), [](auto& w) {
+            if (!w.simulation_ && w.session_.occupied()) {
+                if (w.listener_) w.listener_->disconnect_session(session::close_normal);
+                w.render();
+                return;
+            }
             auto s = w.host_->snapshot();
             if (s.controller != Controller::none) w.apply(Command::disconnect);
             else if (w.simulation_ && s.can_admit()) w.apply(Command::connect_sample);
@@ -490,8 +495,10 @@ namespace winrt::TouchDroid::implementation
         rendering_ = true;
         syncNetwork();
         const auto s = host_->snapshot();
-        bool active = s.controller != Controller::none;
-        bool stalled = s.controller == Controller::unresponsive;
+        bool liveActive = !simulation_ && session_.occupied();
+        bool liveStalled = !simulation_ && session_.state == SessionState::unresponsive;
+        bool active = simulation_ ? (s.controller != Controller::none) : liveActive;
+        bool stalled = simulation_ ? (s.controller == Controller::unresponsive) : liveStalled;
         auto state = !s.profile_ready ? L"Unavailable" : s.locked ? L"Locked" : s.paused ? L"Paused" :
             s.network == Network::unavailable ? L"Unavailable" :
             s.network == Network::failed ? L"Error" :
@@ -521,13 +528,23 @@ namespace winrt::TouchDroid::implementation
         PauseText().Text(s.paused ? L"Resume server" : L"Pause server");
         PauseIcon().Glyph(s.paused ? L"\uE768" : L"\uE769");
         StateLabel().Text(active && !stalled ? L"Connected client" : state);
-        HeroTitle().Text(active ? L"Pixel 9 Pro" : s.listening() ? (simulation_ ? L"Ready to connect" : L"Listening for devices") :
-            !s.profile_ready ? L"Desktop identity" : s.locked ? L"Session unavailable" : s.paused ? L"Server paused" : L"Server offline");
-        HeroDetail().Text(stalled ? L"No replies. Input suspended." :
-            active ? L"192.0.2.42  \u00b7  Latency unavailable" :
-            !simulation_ && s.listening() ? L"QUIC transport only. Phone control is disabled." :
-            s.can_admit() ? L"Try the sample phone without sending input." :
-            s.listening() ? L"Sample forgotten. Restore it in Settings." : reason);
+        if (liveActive) {
+            HeroTitle().Text(to_hstring(session_.peer_label));
+            hstring latency = session_.rtt_ms.has_value()
+                ? to_hstring(*session_.rtt_ms) + L" ms"
+                : hstring(L"Latency unavailable");
+            hstring detail = to_hstring(session_.peer_address) + L"  \u00b7  " + latency;
+            if (liveStalled) detail = L"No replies. Input suspended.  \u00b7  " + detail;
+            HeroDetail().Text(detail);
+        } else {
+            HeroTitle().Text(active ? L"Pixel 9 Pro" : s.listening() ? (simulation_ ? L"Ready to connect" : L"Listening for devices") :
+                !s.profile_ready ? L"Desktop identity" : s.locked ? L"Session unavailable" : s.paused ? L"Server paused" : L"Server offline");
+            HeroDetail().Text(stalled ? L"No replies. Input suspended." :
+                active ? L"192.0.2.42  \u00b7  Latency unavailable" :
+                !simulation_ && s.listening() ? L"QUIC transport only. Control handlers disabled." :
+                s.can_admit() ? L"Try the sample phone without sending input." :
+                s.listening() ? L"Sample forgotten. Restore it in Settings." : reason);
+        }
         SessionAction().Content(box_value(active ? L"Disconnect" :
             simulation_ && s.can_admit() ? L"Connect sample" : L"Settings"));
         Pair().IsEnabled(s.listening());
@@ -552,14 +569,26 @@ namespace winrt::TouchDroid::implementation
             (s.grants & 32) ? L"Clipboard read only" : (s.grants & 64) ? L"Clipboard write only" :
             L"Direct clipboard access is off");
         if (!simulation_) {
-            GrantSummary().Text(peers_.empty() ? hstring(L"No trusted devices") :
-                to_hstring(peers_.size()) + L" trusted device(s)");
-            ClipboardSummary().Text(L"Review permissions for each saved phone.");
+            if (liveActive) {
+                unsigned eff = 0;
+                for (unsigned i = 0; i < 7; ++i) if (session_.grants & (1u << i)) ++eff;
+                GrantSummary().Text(eff == 0
+                    ? to_hstring(session_.peer_label) + L"  \u00b7  No permissions"
+                    : to_hstring(session_.peer_label) + L"  \u00b7  " + to_hstring(eff) + L" of 7 allowed");
+                ClipboardSummary().Text((session_.grants & 96) == 96 ? L"Clipboard read and write allowed" :
+                    (session_.grants & 32) ? L"Clipboard read only" :
+                    (session_.grants & 64) ? L"Clipboard write only" :
+                    L"Direct clipboard access is off");
+            } else {
+                GrantSummary().Text(peers_.empty() ? hstring(L"No trusted devices") :
+                    to_hstring(peers_.size()) + L" trusted device(s)");
+                ClipboardSummary().Text(L"Review permissions for each saved phone.");
+            }
         }
         Manage().IsEnabled((simulation_ && s.paired) || !peers_.empty());
         renderProfile(s);
         renderNetwork();
-        Stall().IsEnabled(active && !stalled);
+        Stall().IsEnabled(simulation_ && active && !stalled);
         auto startup = startup_view(startupState_);
         Startup().IsEnabled(!startupBusy_ && startup.editable);
         Startup().IsOn(startup.enabled);

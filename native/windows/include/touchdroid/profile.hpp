@@ -30,9 +30,15 @@ public:
     std::array<std::uint8_t, 64> sign_digest(Id const& digest) const;
 
     Records const& peers() const;
+    // Thread-safe copy of the committed trust snapshot.
+    Records peers_snapshot() const;
     std::optional<Record> find(Id const& id) const override;
     bool save(Id const& id, Record const& record) override;
     bool forget(Id const& id) override;
+    // Blocks or unblocks a single pin during coordinated edits or after failed persistence.
+    void set_pin_blocked(Id const& id, bool blocked);
+    bool is_pin_blocked(Id const& id) const noexcept;
+    bool storage_healthy() const noexcept;
 
 private:
     struct Storage;

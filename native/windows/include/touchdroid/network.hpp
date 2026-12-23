@@ -2,12 +2,14 @@
 
 #include <touchdroid/pairing.hpp>
 #include <touchdroid/profile.hpp>
+#include <touchdroid/session.hpp>
+#include <touchdroid/input_dispatcher.hpp>
 #include <functional>
 #include <memory>
 #include <string>
 
 namespace touchdroid::windows {
-namespace network { struct Platform; struct ListenerTest; struct PairingTest; }
+namespace network { struct Platform; struct ListenerTest; struct PairingTest; struct SessionTest; }
 enum class LinkState { searching, no_private_network, port_in_use, failed, listening };
 enum class Firewall { unknown, blocked, verified };
 enum class Publication { off, pending, published, failed };
@@ -25,7 +27,18 @@ struct Link {
     }
 };
 
-// A single worker owns network enumeration, UDP sockets, QUIC, pairing and DNS-SD.
+// Optional session runtime configuration. Live Windows builds leave
+// implemented_features at 0 until real handlers are available.
+struct SessionConfig {
+    std::uint32_t implemented_features{};
+    std::function<void(std::uint64_t generation, protocol::DeviceId const& peer_id,
+                       std::uint32_t grants)> on_simulated_input;
+    std::function<void(std::uint64_t generation)> on_release_owned;
+    std::function<void(std::uint64_t generation)> on_cancel_clipboard;
+    std::function<std::unique_ptr<receiver::InputSink>(std::uint64_t)> input_sink_factory;
+};
+
+// A single worker owns network enumeration, UDP sockets, QUIC, pairing, sessions and DNS-SD.
 // Notifications carry no peer or pairing material. Read the latest snapshot.
 class Listener final {
 public:
@@ -39,12 +52,21 @@ public:
     bool approve_pairing(std::uint64_t attempt_id, unsigned grants);
     void deny_pairing(std::uint64_t attempt_id);
     PairingView pairing_snapshot() const;
+    receiver::SessionView session_snapshot() const;
+    // Stop this listener permanently. Resume creates a fresh listener.
+    void stop_for_pause();
+    void disconnect_session(std::uint64_t code = receiver::session::close_normal);
+    void block_peer(Profile::Id const& pin, std::uint64_t code);
+    void notify_peer_updated(Profile::Id const& pin, unsigned grants);
+    void notify_peer_forgotten(Profile::Id const& pin);
     void refresh();
     Link snapshot() const;
 private:
     friend struct network::ListenerTest;
     friend struct network::PairingTest;
-    Listener(std::shared_ptr<Profile>, std::function<void()>, std::shared_ptr<network::Platform>);
+    friend struct network::SessionTest;
+    Listener(std::shared_ptr<Profile>, std::function<void()>, std::shared_ptr<network::Platform>,
+             SessionConfig config = {});
     struct Worker;
     std::unique_ptr<Worker> worker_;
 };

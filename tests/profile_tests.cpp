@@ -186,7 +186,9 @@ void test() {
         CHECK(block != INVALID_HANDLE_VALUE);
         CHECK(!p.save(phone, {label, 0}) && !p.forget(phone) && !p.renew());
         CloseHandle(block);
-        CHECK(p.find(phone)->grants == 64 && read(f.file()) == original);
+        // Phase 08: failed persistence keeps the affected pin blocked while leaving disk/committed data intact.
+        CHECK(p.is_pin_blocked(phone) && !p.find(phone) && !p.storage_healthy());
+        CHECK(p.peers().at(phone).grants == 64 && read(f.file()) == original);
     }
     write(f.dir / "identity.tdp.pending", {1,2,3});
     {

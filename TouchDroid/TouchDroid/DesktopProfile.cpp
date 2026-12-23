@@ -42,8 +42,19 @@ namespace winrt::TouchDroid::implementation
             peer.grants = grants;
         }
 
+        const bool peerMutation = (change == Change::edit || change == Change::forget);
         profileBusy_ = true;
-        host_->apply(Command::profile_blocked);
+        if (peerMutation) {
+            // Only block and invalidate the affected pin; leave unrelated controllers intact.
+            if (listener_) {
+                listener_->block_peer(pin, change == Change::forget
+                    ? session::close_revoked : session::close_forbidden);
+            } else if (profile_) {
+                profile_->set_pin_blocked(pin, true);
+            }
+        } else {
+            host_->apply(Command::profile_blocked);
+        }
         render();
         apartment_context ui;
         co_await resume_background();
@@ -59,7 +70,7 @@ namespace winrt::TouchDroid::implementation
                 if (change == Change::forget) success = profile->forget(pin);
                 if (change == Change::edit) success = profile->save(pin, peer);
             }
-            if (success && profile->ready()) snapshot = profile->peers();
+            if (profile && profile->ready()) snapshot = profile->peers_snapshot();
         } catch (...) {
             success = false;
         }
@@ -68,12 +79,21 @@ namespace winrt::TouchDroid::implementation
         catch (hresult_error const&) { co_return; } // The dispatcher shut down.
         if (exiting_) co_return;
         profileBusy_ = false;
-        profileFailed_ = !success;
+        if (peerMutation) {
+            peerStorageError_ = !success;
+            if (success && listener_) {
+                if (change == Change::forget) listener_->notify_peer_forgotten(pin);
+                else listener_->notify_peer_updated(pin, peer.grants);
+            }
+        } else {
+            profileFailed_ = !success;
+            if (success) peerStorageError_ = false;
+        }
         profile_ = std::move(profile);
-        peers_ = std::move(snapshot);
-        if (success && profile_->ready() && !preferenceFailed_)
+        if (success || peerMutation) peers_ = std::move(snapshot);
+        if (!peerMutation && success && profile_->ready() && !preferenceFailed_)
             host_->apply(Command::profile_ready);
-        refreshPeers(change == Change::edit ? selected : (!simulation_ && !peers_.empty() ? 1 : 0));
+        refreshPeers(change == Change::edit && success ? selected : (!simulation_ && !peers_.empty() ? 1 : 0));
         render();
         if (change == Change::open) profileLoaded();
     }
@@ -127,12 +147,18 @@ namespace winrt::TouchDroid::implementation
             grants_[i].IsChecked((grants & (1u << i)) != 0);
         }
         PhoneName().Text(real ? to_hstring(selected->second.label) : hstring(simulation_ ? L"Pixel 9 Pro" : L"No phone selected"));
-        if (real)
-            PhoneDetail().Text(L"Offline  \u00b7  " + fingerprint(selected->first));
-        else
+        if (real) {
+            bool blocked = profile_ && profile_->is_pin_blocked(selected->first);
+            bool activeMatch = !simulation_ && session_.occupied() && session_.peer_id == selected->first;
+            hstring rowState = blocked ? L"Access blocked (storage error)" :
+                activeMatch ? (session_.state == SessionState::unresponsive ? L"Unresponsive" : L"Connected") :
+                L"Offline";
+            PhoneDetail().Text(rowState + L"  \u00b7  " + fingerprint(selected->first));
+        } else {
             PhoneDetail().Text(!simulation_ ? L"Pairing requires local approval." : !state.paired ? L"Sample forgotten" :
                 state.controller == Controller::unresponsive ? L"Unresponsive" :
                 state.controller == Controller::connected ? L"Connected sample" : L"Offline sample");
+        }
         PeerChoice().IsEnabled(!profileBusy_ && !peers_.empty());
         Forget().IsEnabled(editable);
         RestoreSample().Visibility(!simulation_ || state.paired ? Visibility::Collapsed : Visibility::Visible);
@@ -140,8 +166,9 @@ namespace winrt::TouchDroid::implementation
         Renew().IsEnabled(!profileBusy_ && profile_ && !profileFailed_);
         Fingerprint().Text(profileBusy_ ? hstring(L"Checking local identity") :
             profile_ ? fingerprint(profile_->device_id()) : hstring(L"Unavailable"));
-        ProfileNotice().IsOpen(!profileBusy_ && !state.profile_ready);
+        ProfileNotice().IsOpen(!profileBusy_ && (!state.profile_ready || peerStorageError_));
         ProfileNotice().Message(preferenceFailed_ ? L"Could not access local settings. Check your Windows profile and restart." :
+            peerStorageError_ ? L"Could not save changes to this paired device. Access remains blocked until the change succeeds." :
             profileFailed_ ? L"The identity or paired devices could not be loaded or saved. Check the Windows profile before restarting. No identity was replaced." :
             L"Certificate outside its validity period. Check the clock or renew the certificate in Settings.");
     }

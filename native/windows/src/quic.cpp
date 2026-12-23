@@ -1,7 +1,10 @@
 #include "listener_internal.hpp"
 
 #include <touchdroid/codec.hpp>
+#include <touchdroid/input_dispatcher.hpp>
+#include <touchdroid/input_worker.hpp>
 #include <touchdroid/pin.h>
+#include <touchdroid/session.hpp>
 
 #include <ngtcp2/ngtcp2_crypto.h>
 #include <ngtcp2/ngtcp2_crypto_boringssl.h>
@@ -27,7 +30,10 @@ namespace {
 using namespace std::chrono;
 using namespace std::literals;
 namespace proto = touchdroid::protocol;
+namespace sess = touchdroid::receiver::session;
 using Time = ngtcp2_tstamp;
+
+constexpr std::size_t max_control_tx_queue = 32768; // 8 max stream 0 frames
 
 Time now_ns() { return duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count(); }
 
@@ -86,12 +92,84 @@ std::string_view selected_alpn(SSL* tls) {
     return size ? std::string_view(reinterpret_cast<char const*>(value), size) : std::string_view{};
 }
 
+std::uint32_t required_feature_for_input(proto::Message const& msg) noexcept {
+    if (std::holds_alternative<proto::v1::Motion>(msg) ||
+        std::holds_alternative<proto::v1::Checkpoint>(msg)) return sess::feature_pointer;
+    if (std::holds_alternative<proto::v1::Button>(msg)) return sess::feature_buttons;
+    if (std::holds_alternative<proto::v1::Key>(msg) ||
+        std::holds_alternative<proto::v1::Text>(msg)) return sess::feature_keyboard;
+    if (std::holds_alternative<proto::v1::Shortcut>(msg)) return sess::feature_shortcuts;
+    if (std::holds_alternative<proto::v1::Media>(msg)) return sess::feature_media;
+    if (std::holds_alternative<proto::v1::Held>(msg)) return 0; // Checked specially below.
+    return 0;
+}
+
+receiver::MotionSample to_motion_sample(proto::v1::Motion const& m) noexcept {
+    return {m.epoch(), m.seq(), m.x(), m.y(), m.scroll_x(), m.scroll_y(), m.time_us()};
+}
+
+std::optional<receiver::OrderedOp> to_ordered_op(proto::Message const& msg) {
+    receiver::OrderedOp op{};
+    if (auto const* c = std::get_if<proto::v1::Checkpoint>(&msg)) {
+        op.kind = receiver::OpKind::checkpoint;
+        op.end = to_motion_sample(c->end());
+        return op;
+    }
+    if (auto const* b = std::get_if<proto::v1::Button>(&msg)) {
+        op.kind = receiver::OpKind::button;
+        op.end = to_motion_sample(b->end());
+        op.button = b->button();
+        op.state = b->state();
+        return op;
+    }
+    if (auto const* k = std::get_if<proto::v1::Key>(&msg)) {
+        op.kind = receiver::OpKind::key;
+        op.end = to_motion_sample(k->end());
+        op.usage = k->usage();
+        op.state = k->state();
+        return op;
+    }
+    if (auto const* t = std::get_if<proto::v1::Text>(&msg)) {
+        op.kind = receiver::OpKind::text;
+        op.end = to_motion_sample(t->end());
+        op.text = t->text();
+        return op;
+    }
+    if (auto const* s = std::get_if<proto::v1::Shortcut>(&msg)) {
+        op.kind = receiver::OpKind::shortcut;
+        op.end = to_motion_sample(s->end());
+        op.action = s->action();
+        return op;
+    }
+    if (auto const* m = std::get_if<proto::v1::Media>(&msg)) {
+        op.kind = receiver::OpKind::media;
+        op.end = to_motion_sample(m->end());
+        op.action = m->action();
+        return op;
+    }
+    if (auto const* h = std::get_if<proto::v1::Held>(&msg)) {
+        op.kind = receiver::OpKind::held;
+        op.end = to_motion_sample(h->end());
+        op.held_buttons = h->buttons();
+        auto const& keys = h->keys();
+        op.held_keys.reserve(keys.size());
+        for (unsigned char ch : keys) op.held_keys.push_back(ch);
+        return op;
+    }
+    return std::nullopt;
+}
+
 struct Peer {
     Socket& socket;
     sockaddr_storage address;
     Profile& profile;
     pairing::Window* window{};
+    std::string desktop_name;
     std::function<void()> pairing_changed;
+    bool control_enabled{};
+    receiver::SessionController& sessions;
+    Quic::ControlHooks& hooks;
+
     ngtcp2_crypto_conn_ref ref{};
     ngtcp2_path path{};
     bssl::UniquePtr<SSL> tls;
@@ -102,20 +180,42 @@ struct Peer {
     bool peer_verified{};
     Profile::Id peer_id{};
 
-    // Enrollment state (used only when window != nullptr && is_pairing).
+    // Stream 0 reader and retained outbound buffer (compacted only after ACK).
     proto::StreamReader reader{0};
     proto::Stage stage{proto::Stage::pair_start};
-    std::uint64_t attempt_id{};
-    std::string peer_label;
-    TdPinDesktop* pin_handle{};
     std::string tx_buffer;
+    std::size_t tx_base{};
     std::size_t tx_offset{};
     std::uint64_t tx_acked{};
     bool tx_fin{};
+    std::optional<std::uint64_t> pending_close;
+    bool stop_sent{};
+
+    // Enrollment state (used only when window != nullptr && is_pairing).
+    std::uint64_t attempt_id{};
+    std::string peer_label;
+    TdPinDesktop* pin_handle{};
     Time paired_written_at{};
     bool paired_sent{};
     bool attempt_retired{};
-    std::optional<std::uint64_t> pending_close;
+
+    // Control session state (used only when control_enabled && !is_pairing).
+    Quic::Time handshake_done_at{};
+    Quic::Time received_at{};
+    std::uint64_t session_gen{};
+    std::uint32_t session_features{};
+    std::uint32_t session_grants{};
+    bool session_committed{};
+    bool stream_credits_granted{};
+    bool session_cleaned{};
+    std::unique_ptr<proto::StreamReader> input_reader;
+    std::unique_ptr<proto::StreamReader> clip_reader;
+    std::unique_ptr<receiver::InputSink> input_sink;
+    std::unique_ptr<receiver::InputWorker> input_worker;
+
+    Quic::Time clock_now() const {
+        return hooks.now ? hooks.now() : steady_clock::now();
+    }
 
     static Peer& from(SSL* ssl) {
         auto ref = static_cast<ngtcp2_crypto_conn_ref*>(SSL_get_app_data(ssl));
@@ -186,10 +286,12 @@ struct Peer {
             // A provisional pairing leaf cannot reach the pinned control ALPN.
             if (alpn == "tdp-pair/1"sv) {
                 peer.is_pairing = true;
+                peer.stage = proto::Stage::pair_start;
                 return ssl_verify_ok;
             }
             if (alpn != "tdp/1"sv) return ssl_verify_invalid;
             peer.is_pairing = false;
+            peer.stage = proto::Stage::hello;
             return peer.profile.find(pin) ? ssl_verify_ok : ssl_verify_invalid;
         } catch (...) { return ssl_verify_invalid; }
     }
@@ -198,6 +300,7 @@ struct Peer {
         if (!pending_close) pending_close = code;
     }
 
+    // Pairing-only failure path (never sends Stop).
     void fail_and_close(std::uint64_t default_code) {
         auto code = default_code;
         if (window && attempt_id != 0 && !attempt_retired && !paired_sent) {
@@ -214,13 +317,71 @@ struct Peer {
         request_close(code);
     }
 
+    // Control-session authoritative termination. Runs cleanup strictly once.
+    void terminate_session(std::uint64_t code, std::uint64_t expired_generation = 0) {
+        if (session_cleaned) {
+            request_close(code);
+            return;
+        }
+        const auto gen = session_gen;
+        const bool was_committed = session_committed;
+        session_cleaned = true;
+        session_committed = false;
+        stage = proto::Stage::closed;
+        session_gen = 0;
+
+        if (gen != 0) {
+            if (input_worker) input_worker->cancel(code);
+            // tick() has already invalidated an expired owner. Consume its generation
+            // once, just like the synchronous invalidation on every other close path.
+            const bool owned = gen == expired_generation || sessions.terminate(gen, code);
+            if (owned && was_committed) {
+                if (hooks.on_cancel_clipboard) hooks.on_cancel_clipboard(gen);
+                if (hooks.on_release_owned) hooks.on_release_owned(gen);
+            }
+            if (owned && hooks.session_changed) hooks.session_changed();
+        }
+        request_close(code);
+    }
+
     bool queue_message(proto::Message const& msg, proto::Stage encode_stage, bool fin = false) {
         proto::Context ctx{proto::Party::desktop, encode_stage};
         auto packet = proto::encode(msg, ctx);
         if (!packet || packet->channel != proto::Channel::control) return false;
+        if (control_enabled && !is_pairing &&
+            tx_buffer.size() + packet->bytes.size() > max_control_tx_queue) {
+            return false;
+        }
         tx_buffer.append(packet->bytes);
         if (fin) tx_fin = true;
         return true;
+    }
+
+    void compact_tx() {
+        if (tx_acked <= tx_base) return;
+        const std::size_t acked_len = static_cast<std::size_t>(tx_acked - tx_base);
+        const std::size_t written_len = tx_offset - tx_base;
+        const std::size_t drop = (std::min)(acked_len, written_len);
+        if (drop > 0) {
+            tx_buffer.erase(0, drop);
+            tx_base += drop;
+        }
+    }
+
+    void grant_channel_credits() {
+        if (stream_credits_granted || !conn) return;
+        stream_credits_granted = true;
+        constexpr std::uint32_t input_mask =
+            sess::feature_pointer | sess::feature_buttons |
+            sess::feature_keyboard | sess::feature_shortcuts | sess::feature_media;
+        constexpr std::uint32_t clip_mask =
+            sess::feature_clip_read | sess::feature_clip_write;
+        if (session_features & input_mask) {
+            ngtcp2_conn_extend_max_streams_uni(conn.get(), 1);
+        }
+        if (session_features & clip_mask) {
+            ngtcp2_conn_extend_max_streams_bidi(conn.get(), 1);
+        }
     }
 
     void handle_pairing_message(proto::Message const& msg) {
@@ -282,7 +443,8 @@ struct Peer {
                 return;
             }
             auto existing = profile.find(peer_id);
-            std::optional<unsigned> existing_grants = existing ? std::optional<unsigned>(existing->grants) : std::nullopt;
+            std::optional<unsigned> existing_grants =
+                existing ? std::optional<unsigned>(existing->grants) : std::nullopt;
             if (!window->enter_approval(t, attempt_id, peer_label, existing_grants)) {
                 fail_and_close(pairing::close_auth_failed);
                 return;
@@ -358,7 +520,8 @@ struct Peer {
                 return;
             }
             auto existing = profile.find(peer_id);
-            std::optional<unsigned> existing_grants = existing ? std::optional<unsigned>(existing->grants) : std::nullopt;
+            std::optional<unsigned> existing_grants =
+                existing ? std::optional<unsigned>(existing->grants) : std::nullopt;
             if (!window->enter_approval(t, attempt_id, peer_label, existing_grants)) {
                 fail_and_close(pairing::close_auth_failed);
                 return;
@@ -372,41 +535,315 @@ struct Peer {
         fail_and_close(pairing::close_malformed);
     }
 
-    static int on_recv_stream_data(ngtcp2_conn*, uint32_t flags, int64_t stream_id,
+    void handle_control_message(proto::Message const& msg) {
+        auto now = received_at;
+
+        if (auto const* stop = std::get_if<proto::v1::Stop>(&msg)) {
+            std::uint64_t reason = stop->reason() <= 9 ? stop->reason() : sess::close_malformed;
+            terminate_session(reason);
+            return;
+        }
+
+        if (auto const* hello = std::get_if<proto::v1::Hello>(&msg)) {
+            if (stage != proto::Stage::hello || session_gen != 0) {
+                terminate_session(sess::close_malformed);
+                return;
+            }
+            if (now - handshake_done_at >= sess::admission_timeout) {
+                terminate_session(sess::close_timeout);
+                return;
+            }
+            auto record = profile.find(peer_id);
+            bool host_ok = !hooks.can_admit || hooks.can_admit();
+            bool eligible = profile.ready() && record.has_value() && host_ok;
+            std::uint64_t deny_code = !profile.ready() ? sess::close_auth_failed :
+                !record.has_value() ? sess::close_revoked :
+                hooks.ineligible_code ? hooks.ineligible_code() : sess::close_paused;
+
+            std::array<std::uint8_t, 16> sid{};
+            if (RAND_bytes(sid.data(), sid.size()) != 1) {
+                terminate_session(sess::close_failure);
+                return;
+            }
+
+            receiver::AdmissionRequest req{};
+            req.network_generation = hooks.network_generation;
+            req.peer_id = peer_id;
+            req.peer_label = hello->name();
+            req.peer_address = source_key(address);
+            req.hello_minor = hello->minor();
+            req.hello_features = hello->features();
+            req.implemented_features = hooks.implemented_features;
+            req.stored_grants = record ? record->grants : 0;
+            req.eligible = eligible;
+            req.ineligible_code = deny_code;
+            req.session_id = sid;
+
+            auto ticket = sessions.try_reserve(now, req);
+            if (!ticket.admitted) {
+                request_close(ticket.reject_code);
+                stage = proto::Stage::closed;
+                return;
+            }
+            session_gen = ticket.generation;
+            session_features = ticket.features;
+            session_grants = ticket.grants;
+
+            // Encode Ready BEFORE committing Connected.
+            proto::v1::Ready ready;
+            ready.set_minor(0);
+            ready.set_name(desktop_name.empty() ? "TouchDroid Desktop" : desktop_name);
+            ready.set_session(ticket.session_id.data(), ticket.session_id.size());
+            ready.set_features(ticket.features);
+            ready.set_grants(ticket.grants);
+            if (!queue_message(ready, proto::Stage::ready)) {
+                sessions.rollback_reservation(session_gen);
+                session_gen = 0;
+                stage = proto::Stage::closed;
+                request_close(sess::close_failure);
+                return;
+            }
+
+            // Only the transport write loop may promote this reservation to active.
+            stage = proto::Stage::ready;
+            return;
+        }
+
+        if (stage != proto::Stage::active || !session_committed ||
+            !sessions.authorize_control(session_gen)) {
+            terminate_session(sess::close_malformed);
+            return;
+        }
+
+        if (auto const* ping = std::get_if<proto::v1::Ping>(&msg)) {
+            bool recovered = sessions.record_inbound(now, session_gen);
+            proto::v1::Pong pong;
+            pong.set_nonce(ping->nonce());
+            if (!queue_message(pong, proto::Stage::active)) {
+                terminate_session(sess::close_failure);
+                return;
+            }
+            if (recovered && hooks.session_changed) hooks.session_changed();
+            return;
+        }
+
+        if (auto const* pong = std::get_if<proto::v1::Pong>(&msg)) {
+            bool recovered = false;
+            bool rtt_updated = sessions.record_pong(now, session_gen, pong->nonce(), recovered);
+            if ((recovered || rtt_updated) && hooks.session_changed) hooks.session_changed();
+            return;
+        }
+
+        // Anything else on stream 0 is invalid state / wrong stream.
+        terminate_session(sess::close_malformed);
+    }
+
+    void handle_input_message(proto::Message const& msg) {
+        if (stage != proto::Stage::active || !session_committed) {
+            terminate_session(sess::close_malformed);
+            return;
+        }
+        bool recovered = sessions.record_inbound(received_at, session_gen);
+        auto record = profile.find(peer_id);
+        if (!record) {
+            terminate_session(sess::close_revoked);
+            return;
+        }
+        if (input_worker) {
+            if (!sessions.authorize_control(session_gen)) {
+                terminate_session(sess::close_forbidden);
+                return;
+            }
+            auto op = to_ordered_op(msg);
+            if (!op) {
+                terminate_session(sess::close_malformed);
+                return;
+            }
+            if (auto reason = input_worker->enqueue(std::move(*op), received_at, required_feature_for_input(msg))) {
+                terminate_session(*reason);
+                return;
+            }
+            if (recovered && hooks.session_changed) hooks.session_changed();
+            return;
+        }
+        std::uint32_t required = required_feature_for_input(msg);
+        if (std::holds_alternative<proto::v1::Held>(msg)) {
+            // Held snapshots require at least buttons or keyboard grant.
+            constexpr std::uint32_t held_mask = sess::feature_buttons | sess::feature_keyboard;
+            if (!sessions.is_owner(session_gen) ||
+                ((session_grants & held_mask) == 0) ||
+                ((record->grants & held_mask) == 0)) {
+                terminate_session(sess::close_forbidden);
+                return;
+            }
+        } else if (required == 0 || !sessions.authorize(session_gen, required, record->grants)) {
+            terminate_session(sess::close_forbidden);
+            return;
+        }
+        if (hooks.on_simulated_input) hooks.on_simulated_input(session_gen, peer_id, required);
+        if (recovered && hooks.session_changed) hooks.session_changed();
+    }
+
+    void handle_clipboard_message(proto::Message const& msg) {
+        if (stage != proto::Stage::active || !session_committed) {
+            terminate_session(sess::close_malformed);
+            return;
+        }
+        bool recovered = sessions.record_inbound(received_at, session_gen);
+        auto record = profile.find(peer_id);
+        if (!record) {
+            terminate_session(sess::close_revoked);
+            return;
+        }
+        std::uint32_t required = 0;
+        if (std::holds_alternative<proto::v1::Read>(msg)) required = sess::feature_clip_read;
+        else if (std::holds_alternative<proto::v1::Write>(msg)) required = sess::feature_clip_write;
+        else {
+            terminate_session(sess::close_malformed);
+            return;
+        }
+        if (!sessions.authorize(session_gen, required, record->grants)) {
+            terminate_session(sess::close_forbidden);
+            return;
+        }
+        if (hooks.on_simulated_input) hooks.on_simulated_input(session_gen, peer_id, required);
+        if (recovered && hooks.session_changed) hooks.session_changed();
+    }
+
+    static int on_recv_stream_data(ngtcp2_conn* c, uint32_t flags, int64_t stream_id,
                                    uint64_t, uint8_t const* data, size_t size,
                                    void* user_data, void*) {
         auto& peer = *static_cast<Peer*>(user_data);
         if (peer.pending_close) return 0;
-        if (!peer.window || !peer.is_pairing || stream_id != 0) {
-            peer.fail_and_close(pairing::close_malformed);
-            return 0;
-        }
-        if (peer.stage == proto::Stage::closed) {
-            // No further traffic is permitted after Paired.
-            if (size > 0) peer.request_close(pairing::close_malformed);
-            return 0;
-        }
-        std::string_view input(reinterpret_cast<char const*>(data), size);
-        while (!input.empty() && !peer.pending_close && peer.stage != proto::Stage::closed) {
-            proto::Context ctx{proto::Party::android, peer.stage};
-            auto event = peer.reader.consume(input, ctx);
-            if (event.status == proto::Status::incomplete) break;
-            if (event.status == proto::Status::close) {
+
+        // Pairing path (strictly stream 0 only).
+        if (peer.is_pairing) {
+            if (!peer.window || stream_id != 0) {
                 peer.fail_and_close(pairing::close_malformed);
                 return 0;
             }
-            if (event.status == proto::Status::delivered) {
-                peer.handle_pairing_message(event.message);
+            if (peer.stage == proto::Stage::closed) {
+                if (size > 0) peer.request_close(pairing::close_malformed);
+                return 0;
             }
-        }
-        if (!peer.pending_close && (flags & NGTCP2_STREAM_DATA_FLAG_FIN)) {
-            if (!peer.paired_sent) {
+            std::string_view input(reinterpret_cast<char const*>(data), size);
+            while (!input.empty() && !peer.pending_close && peer.stage != proto::Stage::closed) {
+                proto::Context ctx{proto::Party::android, peer.stage};
+                auto event = peer.reader.consume(input, ctx);
+                if (event.status == proto::Status::incomplete) break;
+                if (event.status == proto::Status::close) {
+                    peer.fail_and_close(pairing::close_malformed);
+                    return 0;
+                }
+                if (event.status == proto::Status::delivered) {
+                    peer.handle_pairing_message(event.message);
+                }
+            }
+            if (!peer.pending_close && (flags & NGTCP2_STREAM_DATA_FLAG_FIN) && !peer.paired_sent) {
                 auto event = peer.reader.unexpected_end();
                 if (event.status == proto::Status::close) {
                     peer.fail_and_close(pairing::close_malformed);
                 }
             }
+            return 0;
         }
+
+        // Control session path (tdp/1).
+        if (!peer.control_enabled) {
+            peer.request_close(sess::close_auth_failed);
+            return 0;
+        }
+
+        if (stream_id == 0) {
+            std::string_view input(reinterpret_cast<char const*>(data), size);
+            while (!input.empty() && !peer.pending_close && peer.stage != proto::Stage::closed) {
+                proto::Context ctx{proto::Party::android, peer.stage};
+                if (peer.session_committed) ctx.negotiated_features = peer.session_features;
+                auto event = peer.reader.consume(input, ctx);
+                if (event.status == proto::Status::incomplete) break;
+                if (event.status == proto::Status::close) {
+                    auto code = event.reason == proto::CloseCode::incompatible
+                        ? sess::close_incompatible : sess::close_malformed;
+                    peer.terminate_session(code);
+                    return 0;
+                }
+                if (event.status == proto::Status::delivered) {
+                    peer.handle_control_message(event.message);
+                }
+            }
+            if (size > 0 && !peer.pending_close) {
+                // Replenish receive credit as data is consumed so stream 0 stays open.
+                ngtcp2_conn_extend_max_stream_offset(c, stream_id, size);
+                ngtcp2_conn_extend_max_offset(c, size);
+            }
+            if (!peer.pending_close && (flags & NGTCP2_STREAM_DATA_FLAG_FIN)) {
+                peer.terminate_session(sess::close_malformed);
+            }
+            return 0;
+        }
+
+        if (stream_id == 2) {
+            if (peer.stage != proto::Stage::active || !peer.session_committed) {
+                peer.terminate_session(sess::close_malformed);
+                return 0;
+            }
+            if (!peer.input_reader) peer.input_reader = std::make_unique<proto::StreamReader>(2);
+            std::string_view input(reinterpret_cast<char const*>(data), size);
+            while (!input.empty() && !peer.pending_close && peer.stage != proto::Stage::closed) {
+                proto::Context ctx{proto::Party::android, proto::Stage::active};
+                ctx.negotiated_features = peer.session_features;
+                auto event = peer.input_reader->consume(input, ctx);
+                if (event.status == proto::Status::incomplete) break;
+                if (event.status == proto::Status::close) {
+                    peer.terminate_session(sess::close_malformed);
+                    return 0;
+                }
+                if (event.status == proto::Status::delivered) {
+                    peer.handle_input_message(event.message);
+                }
+            }
+            if (size > 0 && !peer.pending_close) {
+                ngtcp2_conn_extend_max_stream_offset(c, stream_id, size);
+                ngtcp2_conn_extend_max_offset(c, size);
+            }
+            if (!peer.pending_close && (flags & NGTCP2_STREAM_DATA_FLAG_FIN)) {
+                peer.terminate_session(sess::close_malformed);
+            }
+            return 0;
+        }
+
+        if (stream_id == 4) {
+            if (peer.stage != proto::Stage::active || !peer.session_committed) {
+                peer.terminate_session(sess::close_malformed);
+                return 0;
+            }
+            if (!peer.clip_reader) peer.clip_reader = std::make_unique<proto::StreamReader>(4);
+            std::string_view input(reinterpret_cast<char const*>(data), size);
+            while (!input.empty() && !peer.pending_close && peer.stage != proto::Stage::closed) {
+                proto::Context ctx{proto::Party::android, proto::Stage::active};
+                ctx.negotiated_features = peer.session_features;
+                auto event = peer.clip_reader->consume(input, ctx);
+                if (event.status == proto::Status::incomplete) break;
+                if (event.status == proto::Status::close) {
+                    peer.terminate_session(sess::close_malformed);
+                    return 0;
+                }
+                if (event.status == proto::Status::delivered) {
+                    peer.handle_clipboard_message(event.message);
+                }
+            }
+            if (size > 0 && !peer.pending_close) {
+                ngtcp2_conn_extend_max_stream_offset(c, stream_id, size);
+                ngtcp2_conn_extend_max_offset(c, size);
+            }
+            if (!peer.pending_close && (flags & NGTCP2_STREAM_DATA_FLAG_FIN)) {
+                peer.terminate_session(sess::close_malformed);
+            }
+            return 0;
+        }
+
+        // Unexpected stream ID.
+        peer.terminate_session(sess::close_malformed);
         return 0;
     }
 
@@ -415,6 +852,7 @@ struct Peer {
         auto& peer = *static_cast<Peer*>(user_data);
         if (stream_id == 0) {
             peer.tx_acked = (std::max)(peer.tx_acked, offset + datalen);
+            if (!peer.is_pairing) peer.compact_tx();
         }
         return 0;
     }
@@ -422,26 +860,76 @@ struct Peer {
     static int on_stream_close(ngtcp2_conn*, uint32_t, int64_t stream_id,
                                uint64_t, void* user_data, void*) {
         auto& peer = *static_cast<Peer*>(user_data);
-        if (!peer.pending_close && stream_id == 0 && peer.is_pairing && !peer.paired_sent) {
-            peer.fail_and_close(pairing::close_auth_failed);
+        if (peer.pending_close) return 0;
+        if (peer.is_pairing) {
+            if (stream_id == 0 && !peer.paired_sent) {
+                peer.fail_and_close(pairing::close_auth_failed);
+            }
+        } else if (peer.control_enabled && (stream_id == 0 || stream_id == 2 || stream_id == 4)) {
+            peer.terminate_session(sess::close_malformed);
         }
         return 0;
     }
 
-    static int on_recv_datagram(ngtcp2_conn*, uint32_t, uint8_t const*, size_t,
+    static int on_stream_reset(ngtcp2_conn*, int64_t stream_id, uint64_t, uint64_t,
+                               void* user_data, void*) {
+        auto& peer = *static_cast<Peer*>(user_data);
+        if (peer.pending_close) return 0;
+        if (peer.is_pairing) {
+            if (stream_id == 0 && !peer.paired_sent) {
+                peer.fail_and_close(pairing::close_auth_failed);
+            }
+        } else if (peer.control_enabled && (stream_id == 0 || stream_id == 2 || stream_id == 4)) {
+            peer.terminate_session(sess::close_malformed);
+        }
+        return 0;
+    }
+
+    static int on_recv_datagram(ngtcp2_conn*, uint32_t, uint8_t const* data, size_t size,
                                 void* user_data) {
         auto& peer = *static_cast<Peer*>(user_data);
+        if (peer.pending_close) return 0;
         if (peer.is_pairing) {
             peer.fail_and_close(pairing::close_malformed);
+            return 0;
         }
+        if (!peer.control_enabled || peer.stage != proto::Stage::active || !peer.session_committed) {
+            peer.terminate_session(sess::close_malformed);
+            return 0;
+        }
+        std::string_view view(reinterpret_cast<char const*>(data), size);
+        proto::Context ctx{proto::Party::android, proto::Stage::active};
+        ctx.negotiated_features = peer.session_features;
+        auto event = proto::datagram(view, ctx);
+        if (event.status != proto::Status::delivered) {
+            // Malformed datagrams are dropped without effects or timer refresh.
+            if (peer.sessions.record_malformed_datagram(peer.session_gen)) {
+                peer.terminate_session(sess::close_malformed);
+            }
+            return 0;
+        }
+        bool recovered = peer.sessions.record_inbound(peer.received_at, peer.session_gen);
+        auto record = peer.profile.find(peer.peer_id);
+        if (record && peer.sessions.authorize(peer.session_gen, sess::feature_pointer, record->grants)) {
+            if (peer.input_worker) {
+                peer.input_worker->motion(to_motion_sample(std::get<proto::v1::Motion>(event.message)));
+            } else if (peer.hooks.on_simulated_input) {
+                peer.hooks.on_simulated_input(peer.session_gen, peer.peer_id, sess::feature_pointer);
+            }
+        }
+        if (recovered && peer.hooks.session_changed) peer.hooks.session_changed();
         return 0;
     }
 
     Peer(Socket& endpoint, sockaddr_storage source, Profile& identity,
-         pairing::Window* pairing_window, std::function<void()> on_pairing_changed,
+         pairing::Window* pairing_window, std::string name,
+         std::function<void()> on_pairing_changed, bool enable_control,
+         receiver::SessionController& controller, Quic::ControlHooks& control_hooks,
          SSL_CTX* ctx, ngtcp2_pkt_hd const& hd)
         : socket(endpoint), address(source), profile(identity), window(pairing_window),
-          pairing_changed(std::move(on_pairing_changed)), tls(SSL_new(ctx)) {
+          desktop_name(std::move(name)), pairing_changed(std::move(on_pairing_changed)),
+          control_enabled(enable_control), sessions(controller), hooks(control_hooks),
+          tls(SSL_new(ctx)) {
         require(tls != nullptr);
         ref = {[](ngtcp2_crypto_conn_ref* r) {
             return static_cast<Peer*>(r->user_data)->conn.get();
@@ -468,10 +956,11 @@ struct Peer {
             return RAND_bytes(id->data, n) && RAND_bytes(token->data, sizeof(token->data))
                 ? 0 : NGTCP2_ERR_CALLBACK_FAILURE;
         };
-        if (window) {
+        if (window || control_enabled) {
             cb.recv_stream_data = on_recv_stream_data;
             cb.acked_stream_data_offset = on_acked_stream_data;
             cb.stream_close = on_stream_close;
+            cb.stream_reset = on_stream_reset;
             cb.recv_datagram = on_recv_datagram;
         }
         ngtcp2_cid cid{};
@@ -486,17 +975,17 @@ struct Peer {
         params.original_dcid = hd.dcid;
         params.original_dcid_present = 1;
         params.disable_active_migration = 1;
-        params.max_datagram_frame_size = 260;
+        params.max_datagram_frame_size = sess::min_datagram_limit;
         params.max_idle_timeout = 12 * NGTCP2_SECONDS;
-        if (window) {
-            // Only bidirectional stream 0 is permitted during pairing.
-            // Unidirectional stream 2 and stream 4 remain disabled until Phase 08.
+        if (window || control_enabled) {
+            // Account for the 4-byte length prefix alongside the 4,096-byte envelope.
+            // Only stream 0 is open before Ready; stream 2/4 credit is extended after Ready.
             params.initial_max_data = 8192;
-            params.initial_max_stream_data_bidi_local = 4096;
-            params.initial_max_stream_data_bidi_remote = 4096;
+            params.initial_max_stream_data_bidi_local = 4100;
+            params.initial_max_stream_data_bidi_remote = 4100;
             params.initial_max_streams_bidi = 1;
             params.initial_max_streams_uni = 0;
-            params.initial_max_stream_data_uni = 0;
+            params.initial_max_stream_data_uni = 8196;
         }
         ngtcp2_conn* result{};
         require(ngtcp2_conn_server_new(&result, &hd.scid, &cid, &path, NGTCP2_PROTO_VER_V1,
@@ -508,9 +997,99 @@ struct Peer {
     ~Peer() {
         td_pin_desktop_free(pin_handle);
         pin_handle = nullptr;
-        if (window && attempt_id != 0 && !attempt_retired && !paired_sent) {
+        if (is_pairing && window && attempt_id != 0 && !attempt_retired && !paired_sent) {
             window->fail_attempt(steady_clock::now(), attempt_id);
         }
+        if (!is_pairing && control_enabled && !session_cleaned && session_gen != 0) {
+            terminate_session(sess::close_normal);
+        }
+    }
+
+    void send_close(ngtcp2_conn* c, ngtcp2_pkt_info& info, Time time, std::uint64_t code) {
+        uint8_t out[1350];
+        // Best-effort Stop on session stream 0 before QUIC application close.
+        // Never splice Stop into a partially transmitted Ready frame.
+        if (!is_pairing && control_enabled && handshake_done && !stop_sent && code <= 9 &&
+            tx_offset - tx_base == tx_buffer.size()) {
+            stop_sent = true;
+            proto::v1::Stop stop_msg;
+            stop_msg.set_reason(static_cast<std::uint32_t>(code));
+            auto pkt = proto::encode(stop_msg, proto::Context{proto::Party::desktop, proto::Stage::active});
+            if (pkt && pkt->channel == proto::Channel::control) {
+                ngtcp2_ssize written = -1;
+                auto n = ngtcp2_conn_write_stream(
+                    c, nullptr, &info, out, sizeof(out), &written,
+                    NGTCP2_WRITE_STREAM_FLAG_NONE, 0,
+                    reinterpret_cast<uint8_t const*>(pkt->bytes.data()),
+                    pkt->bytes.size(), time);
+                if (n > 0) socket.send(address, out, static_cast<int>(n));
+            }
+        }
+        ngtcp2_ccerr error;
+        ngtcp2_ccerr_default(&error);
+        ngtcp2_ccerr_set_application_error(&error, code, nullptr, 0);
+        auto n = ngtcp2_conn_write_connection_close(c, nullptr, &info, out, sizeof(out), &error, time);
+        if (n > 0) socket.send(address, out, static_cast<int>(n));
+    }
+
+    void start_input_worker() {
+        // Each worker has one immutable owner. It never reads the listener's
+        // mutable SessionController or retains a pointer to this Peer.
+        receiver::InputWorker::Policy policy;
+        policy.grants = session_grants;
+        policy.now = hooks.now;
+        policy.cancelled = [store = &profile, pin = peer_id, features = session_features,
+                            grants = session_grants, can_admit = hooks.can_admit,
+                            denied = hooks.ineligible_code, local = hooks.input_cancelled]()
+                            -> std::optional<std::uint64_t> {
+            if (local) if (auto code = local(pin)) return code;
+            if (can_admit && !can_admit()) return denied ? denied() : sess::close_paused;
+            auto record = store->find(pin);
+            if (!record) return sess::close_revoked;
+            if ((record->grants & features) != grants) return sess::close_forbidden;
+            return std::nullopt;
+        };
+        if (hooks.on_simulated_input) {
+            policy.applied = [notify = hooks.on_simulated_input, gen = session_gen, pin = peer_id]
+                             (std::uint32_t feature) { notify(gen, pin, feature); };
+        }
+        input_worker = std::make_unique<receiver::InputWorker>(*input_sink, std::move(policy));
+    }
+
+    // Flow control can postpone Ready across many worker iterations. Revalidate
+    // before sending each fragment and again before publishing the session.
+    bool check_ready(bool commit) {
+        auto record = profile.find(peer_id);
+        auto now = clock_now();
+        if (now - handshake_done_at >= sess::admission_timeout) {
+            terminate_session(sess::close_timeout);
+        } else if (!profile.ready() || !record) {
+            terminate_session(record ? sess::close_auth_failed : sess::close_revoked);
+        } else if (hooks.can_admit && !hooks.can_admit()) {
+            terminate_session(hooks.ineligible_code ? hooks.ineligible_code() : sess::close_paused);
+        } else if (hooks.network_generation != sessions.current_network_generation() ||
+                   !sessions.reservation_matches(session_gen, record->grants)) {
+            terminate_session(sess::close_forbidden);
+        } else if (!commit) {
+            return true;
+        } else if (sessions.commit_ready(now, session_gen, true, record->grants)) {
+            session_committed = true;
+            stage = proto::Stage::active;
+            if (hooks.input_sink_factory) {
+                input_sink = hooks.input_sink_factory(session_gen);
+                if (!input_sink) {
+                    terminate_session(sess::close_failure);
+                    return false;
+                }
+                start_input_worker();
+            }
+            grant_channel_credits();
+            if (hooks.session_changed) hooks.session_changed();
+            return true;
+        } else {
+            terminate_session(sess::close_failure);
+        }
+        return false;
     }
 
     bool process(uint8_t const* data = nullptr, size_t length = 0) {
@@ -518,43 +1097,127 @@ struct Peer {
         auto time = now_ns();
         if (!handshake_done && time - created >= 5 * NGTCP2_SECONDS) return false;
         ngtcp2_pkt_info info{};
+        // All callbacks for a packet share the time at which it entered the worker.
+        // A late packet must not refresh the clock or dispatch work before tick().
+        if (data && !is_pairing && control_enabled) {
+            received_at = clock_now();
+            if (session_committed && input_worker) {
+                if (auto code = input_worker->poll(received_at)) terminate_session(*code);
+            }
+            if (!pending_close && session_committed && sessions.silence_expired(received_at, session_gen)) {
+                terminate_session(sess::close_timeout);
+            }
+        }
+        if (pending_close) {
+            send_close(c, info, time, *pending_close);
+            return false;
+        }
         if (data && ngtcp2_conn_read_pkt(c, &path, &info, data, length, time) != 0) return false;
         if (ngtcp2_conn_get_expiry2(c) <= time && ngtcp2_conn_handle_expiry(c, time) != 0) return false;
 
-        uint8_t out[1350];
+        // Detect newly completed handshake.
+        bool now_done = ngtcp2_conn_get_handshake_completed2(c) != 0;
+        if (now_done && !handshake_done && (window || control_enabled)) {
+            handshake_done = true;
+            if (!is_pairing && control_enabled) {
+                auto local_params = ngtcp2_conn_get_local_transport_params2(c);
+                bool fresh_ok = SSL_version(tls.get()) == TLS1_3_VERSION &&
+                    !SSL_session_reused(tls.get()) &&
+                    !SSL_early_data_accepted(tls.get()) &&
+                    selected_alpn(tls.get()) == "tdp/1"sv &&
+                    local_params && local_params->max_datagram_frame_size >= sess::min_datagram_limit;
+                if (!fresh_ok) {
+                    request_close(sess::close_incompatible);
+                } else {
+                    handshake_done_at = clock_now();
+                    stage = proto::Stage::hello;
+                }
+            }
+        }
+
+        // Advance control-session admission deadline and liveness timers.
+        if (!pending_close && handshake_done && !is_pairing && control_enabled) {
+            auto now = clock_now();
+            if (!session_committed) {
+                if (now - handshake_done_at >= sess::admission_timeout) {
+                    terminate_session(sess::close_timeout);
+                }
+            } else {
+                // Re-verify trust, grants and host availability every tick.
+                auto record = profile.find(peer_id);
+                if (!profile.ready()) {
+                    terminate_session(sess::close_auth_failed);
+                } else if (!record.has_value()) {
+                    terminate_session(sess::close_revoked);
+                } else if (hooks.can_admit && !hooks.can_admit()) {
+                    terminate_session(hooks.ineligible_code ? hooks.ineligible_code() : sess::close_paused);
+                } else if ((record->grants & session_features) != session_grants) {
+                    terminate_session(sess::close_forbidden);
+                } else {
+                    if (input_worker) {
+                        if (auto code = input_worker->poll(now)) {
+                            terminate_session(*code);
+                            send_close(c, info, time, *pending_close);
+                            return false;
+                        }
+                    }
+                    auto t = sessions.tick(now, session_gen);
+                    if (t.expired) {
+                        terminate_session(t.close_code, t.expired_generation);
+                    } else {
+                        if (t.send_ping) {
+                            proto::v1::Ping ping;
+                            ping.set_nonce(t.ping_nonce);
+                            if (queue_message(ping, proto::Stage::active)) {
+                                sessions.record_ping_sent(now, session_gen, t.ping_nonce);
+                            } else {
+                                terminate_session(sess::close_failure);
+                            }
+                        }
+                        if (t.state_changed && hooks.session_changed) hooks.session_changed();
+                    }
+                }
+            }
+        }
+
         if (pending_close) {
-            ngtcp2_ccerr error;
-            ngtcp2_ccerr_default(&error);
-            ngtcp2_ccerr_set_application_error(&error, *pending_close, nullptr, 0);
-            auto n = ngtcp2_conn_write_connection_close(c, nullptr, &info, out, sizeof(out), &error, time);
-            if (n > 0) socket.send(address, out, static_cast<int>(n));
+            send_close(c, info, time, *pending_close);
             return false;
         }
 
-        if (handshake_done && (!window || !is_pairing)) {
-            // Legacy preview or tdp/1 control connection before Phase 08 admission.
-            ngtcp2_ccerr error;
-            ngtcp2_ccerr_default(&error);
-            ngtcp2_ccerr_set_application_error(&error, pairing::close_auth_failed, nullptr, 0);
-            auto n = ngtcp2_conn_write_connection_close(c, nullptr, &info, out, sizeof(out), &error, time);
-            if (n > 0) socket.send(address, out, static_cast<int>(n));
+        if (handshake_done && ((!window && !control_enabled) || (!is_pairing && !control_enabled))) {
+            // Legacy preview constructor closes before admission.
+            send_close(c, info, time, pairing::close_auth_failed);
             return false;
         }
 
         // Write pending stream 0 frames and control packets.
+        uint8_t out[1350];
         for (int i = 0; i < 6; ++i) {
             ngtcp2_ssize n = 0;
-            if (handshake_done && tx_offset < tx_buffer.size()) {
+            const std::size_t pending_index = tx_offset - tx_base;
+            if (handshake_done && pending_index < tx_buffer.size()) {
+                if (stage == proto::Stage::ready && !check_ready(false)) {
+                    send_close(c, info, time, *pending_close);
+                    return false;
+                }
                 ngtcp2_ssize written = -1;
                 uint32_t wflags = tx_fin ? NGTCP2_WRITE_STREAM_FLAG_FIN : NGTCP2_WRITE_STREAM_FLAG_NONE;
                 n = ngtcp2_conn_write_stream(
                     c, nullptr, &info, out, sizeof(out), &written, wflags, 0,
-                    reinterpret_cast<uint8_t const*>(tx_buffer.data() + tx_offset),
-                    tx_buffer.size() - tx_offset, time);
-                if (n < 0) return false;
+                    reinterpret_cast<uint8_t const*>(tx_buffer.data() + pending_index),
+                    tx_buffer.size() - pending_index, time);
+                if (n == NGTCP2_ERR_STREAM_DATA_BLOCKED) {
+                    // Keep servicing QUIC until the peer grants credit or the deadline wins.
+                    n = ngtcp2_conn_write_pkt(c, nullptr, &info, out, sizeof(out), time);
+                }
+                if (n < 0) {
+                    if (!is_pairing && control_enabled) terminate_session(sess::close_failure);
+                    return false;
+                }
                 if (written > 0) {
                     tx_offset += static_cast<std::size_t>(written);
-                    if (paired_sent && tx_offset == tx_buffer.size() && paired_written_at == 0) {
+                    if (paired_sent && (tx_offset - tx_base) == tx_buffer.size() && paired_written_at == 0) {
                         paired_written_at = time;
                     }
                 }
@@ -563,21 +1226,29 @@ struct Peer {
                 if (n < 0) return false;
             }
             if (!n) break;
-            socket.send(address, out, static_cast<int>(n));
+            if (!socket.send(address, out, static_cast<int>(n)) && stage == proto::Stage::ready) {
+                terminate_session(sess::close_failure);
+                return false;
+            }
             ngtcp2_conn_update_pkt_tx_time(c, time);
+            if (stage == proto::Stage::ready && tx_offset - tx_base == tx_buffer.size() &&
+                !check_ready(true)) {
+                send_close(c, info, time, *pending_close);
+                return false;
+            }
         }
 
-        handshake_done = ngtcp2_conn_get_handshake_completed2(c) != 0;
+        // Legacy constructor updates handshake_done after flushing HANDSHAKE_DONE,
+        // closing on the subsequent pump so isolated transport probes see confirmed.
+        if (!window && !control_enabled) {
+            handshake_done = ngtcp2_conn_get_handshake_completed2(c) != 0;
+        }
 
         // Close gracefully with code 0 once Paired has been ACKed (or after 300ms grace).
-        if (paired_sent && tx_offset == tx_buffer.size()) {
-            if (tx_acked >= tx_buffer.size() ||
+        if (paired_sent && (tx_offset - tx_base) == tx_buffer.size()) {
+            if (tx_acked >= tx_offset ||
                 (paired_written_at != 0 && time - paired_written_at >= 300 * NGTCP2_MILLISECONDS)) {
-                ngtcp2_ccerr error;
-                ngtcp2_ccerr_default(&error);
-                ngtcp2_ccerr_set_application_error(&error, pairing::close_normal, nullptr, 0);
-                auto n = ngtcp2_conn_write_connection_close(c, nullptr, &info, out, sizeof(out), &error, time);
-                if (n > 0) socket.send(address, out, static_cast<int>(n));
+                send_close(c, info, time, pairing::close_normal);
                 return false;
             }
         }
@@ -591,15 +1262,20 @@ struct Quic::Engine {
     AlpnState alpn{};
     std::string desktop_name;
     std::function<void()> pairing_changed;
+    bool control_enabled{};
+    Quic::ControlHooks hooks{};
+    receiver::SessionController sessions;
     bssl::UniquePtr<SSL_CTX> ctx{SSL_CTX_new(TLS_method())};
     std::vector<std::unique_ptr<Peer>> peers;
-    Time interval{};
+    ngtcp2_tstamp interval{};
     unsigned attempts{};
 
     Engine(Profile& identity, bool open, pairing::Window* window,
-           std::string name, std::function<void()> on_change)
+           std::string name, std::function<void()> on_change,
+           bool enable_control, Quic::ControlHooks control_hooks)
         : profile(identity), alpn{open, window}, desktop_name(std::move(name)),
-          pairing_changed(std::move(on_change)) {
+          pairing_changed(std::move(on_change)),
+          control_enabled(enable_control), hooks(std::move(control_hooks)) {
         auto context = ctx.get();
         require(context && ngtcp2_crypto_boringssl_configure_server_context(context) == 0);
         SSL_CTX_set_session_cache_mode(context, SSL_SESS_CACHE_OFF);
@@ -620,12 +1296,14 @@ struct Quic::Engine {
 };
 
 Quic::Quic(Profile& profile, bool open)
-    : engine_(std::make_unique<Engine>(profile, open, nullptr, std::string{}, nullptr)) {}
+    : engine_(std::make_unique<Engine>(profile, open, nullptr, std::string{}, nullptr,
+                                       false, ControlHooks{})) {}
 
 Quic::Quic(Profile& profile, pairing::Window& window, std::string desktop_name,
-           std::function<void()> pairing_changed)
+           std::function<void()> pairing_changed, ControlHooks hooks)
     : engine_(std::make_unique<Engine>(profile, false, &window,
-                                       std::move(desktop_name), std::move(pairing_changed))) {}
+                                       std::move(desktop_name), std::move(pairing_changed),
+                                       true, std::move(hooks))) {}
 
 Quic::~Quic() = default;
 size_t Quic::active() const { return engine_->peers.size(); }
@@ -674,6 +1352,64 @@ bool Quic::send_paired(std::uint64_t attempt_id, std::string const& desktop_name
     return false;
 }
 
+void Quic::set_network_generation(std::uint64_t generation) {
+    if (generation != engine_->hooks.network_generation) close_all_sessions(sess::close_paused);
+    engine_->hooks.network_generation = generation;
+}
+
+bool Quic::session_occupied() const {
+    return engine_->sessions.slot_occupied();
+}
+
+receiver::SessionView Quic::session_snapshot() const {
+    return engine_->sessions.snapshot();
+}
+
+void Quic::close_session(std::uint64_t code) {
+    for (auto& p : engine_->peers) {
+        if (!p->is_pairing && p->session_gen != 0) {
+            p->terminate_session(code);
+        }
+    }
+    engine_->sessions.terminate_current(code);
+}
+
+void Quic::close_session_if_peer(Profile::Id const& pin, std::uint64_t code) {
+    for (auto& p : engine_->peers) {
+        if (!p->is_pairing && p->peer_verified && p->peer_id == pin) {
+            p->terminate_session(code);
+        }
+    }
+}
+
+void Quic::close_session_if_grants_changed(Profile::Id const& pin, unsigned new_grants) {
+    for (auto& p : engine_->peers) {
+        if (!p->is_pairing && p->session_committed && p->peer_id == pin) {
+            std::uint32_t expected = p->session_features & new_grants;
+            if (expected != p->session_grants) {
+                p->terminate_session(sess::close_forbidden);
+            }
+        }
+    }
+}
+
+void Quic::close_all_sessions(std::uint64_t code) {
+    for (auto& p : engine_->peers) {
+        if (!p->is_pairing && !p->pending_close) {
+            p->terminate_session(code);
+        }
+    }
+    engine_->sessions.terminate_current(code);
+}
+
+std::uint64_t Quic::last_session_close_code() const {
+    return engine_->sessions.last_close_code();
+}
+
+bool Quic::has_last_session_close() const {
+    return engine_->sessions.has_last_close();
+}
+
 void Quic::pump(Socket& socket) {
     auto& e = *engine_;
     auto& peers = e.peers;
@@ -694,13 +1430,24 @@ void Quic::pump(Socket& socket) {
             if (t - e.interval >= NGTCP2_SECONDS) { e.interval = t; e.attempts = 0; }
             if (++e.attempts > 16) continue;
             peers.push_back(std::make_unique<Peer>(socket, source, e.profile, e.alpn.window,
-                                                   e.pairing_changed, e.ctx.get(), header));
+                                                   e.desktop_name, e.pairing_changed,
+                                                   e.control_enabled, e.sessions, e.hooks,
+                                                   e.ctx.get(), header));
             it = std::prev(peers.end());
         }
         if (!(*it)->process(packet, n)) peers.erase(it);
     }
     peers.erase(std::remove_if(peers.begin(), peers.end(), [&](auto& p) {
-        return &p->socket == &socket && !p->process();
+        if (&p->socket != &socket) return false;
+        if (!p->process()) return true;
+        if (p->input_worker) p->input_worker->publish();
+        return false;
     }), peers.end());
+}
+
+bool Quic::wait_input_idle(std::chrono::milliseconds limit) {
+    for (auto& peer : engine_->peers)
+        if (peer->input_worker && !peer->input_worker->wait_idle(limit)) return false;
+    return true;
 }
 } // namespace touchdroid::windows::network

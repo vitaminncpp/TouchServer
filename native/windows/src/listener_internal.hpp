@@ -3,9 +3,11 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <mswsock.h>
+#include <touchdroid/input_dispatcher.hpp>
 #include <touchdroid/network.hpp>
 #include <touchdroid/pairing.hpp>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -85,7 +87,7 @@ public:
     Socket(Socket const&) = delete;
     Socket& operator=(Socket const&) = delete;
     int read(sockaddr_storage& source, unsigned char* data, int capacity);
-    void send(sockaddr_storage const& destination, unsigned char const* data, int length);
+    bool send(sockaddr_storage const& destination, unsigned char const* data, int length);
     unsigned port() const;
 };
 
@@ -93,18 +95,52 @@ class Quic {
     struct Engine;
     std::unique_ptr<Engine> engine_;
 public:
+    using Clock = std::chrono::steady_clock;
+    using Time = Clock::time_point;
+
+    struct ControlHooks {
+        std::uint32_t implemented_features{};
+        std::uint64_t network_generation{};
+        std::function<Time()> now; // Optional fake clock hook for deterministic tests.
+        std::function<bool()> can_admit;
+        std::function<std::uint64_t()> ineligible_code;
+        // Called from the input worker. Reports pending local cancellation before
+        // the network worker has consumed a pause, disconnect or profile edit.
+        std::function<std::optional<std::uint64_t>(Profile::Id const&)> input_cancelled;
+        std::function<void()> session_changed;
+        std::function<void(std::uint64_t generation, protocol::DeviceId const& peer_id,
+                           std::uint32_t grants)> on_simulated_input;
+        std::function<void(std::uint64_t generation)> on_release_owned;
+        std::function<void(std::uint64_t generation)> on_cancel_clipboard;
+        // Optional per-session InputSink factory (Phase 09 recording/test sinks only).
+        // Live Windows builds leave this null until Phase 10 adds SendInput.
+        std::function<std::unique_ptr<receiver::InputSink>(std::uint64_t generation)> input_sink_factory;
+    };
+
     // Legacy constructor for isolated transport tests (closes before admission).
     explicit Quic(Profile& profile, bool pairing);
-    // Enrollment-aware constructor driven by the listener worker.
-    // No input or clipboard adapter is accessible from this class.
+    // Enrollment and control-session constructor driven by the listener worker.
+    // No real Windows input or clipboard adapter is accessible from this class.
     Quic(Profile& profile, pairing::Window& window, std::string desktop_name,
-         std::function<void()> pairing_changed);
+         std::function<void()> pairing_changed, ControlHooks hooks = {});
     ~Quic();
     void pump(Socket& socket);
+    bool wait_input_idle(std::chrono::milliseconds limit);
     size_t active() const;
     void set_pairing_open(bool open);
     void close_attempt(std::uint64_t attempt_id, std::uint64_t code);
     void close_all_pairing(std::uint64_t code);
     bool send_paired(std::uint64_t attempt_id, std::string const& desktop_name);
+
+    // Session admission, monitoring and revocation API.
+    void set_network_generation(std::uint64_t generation);
+    bool session_occupied() const;
+    receiver::SessionView session_snapshot() const;
+    void close_session(std::uint64_t code);
+    void close_session_if_peer(Profile::Id const& pin, std::uint64_t code);
+    void close_session_if_grants_changed(Profile::Id const& pin, unsigned new_grants);
+    void close_all_sessions(std::uint64_t code);
+    std::uint64_t last_session_close_code() const;
+    bool has_last_session_close() const;
 };
 } // namespace touchdroid::windows::network

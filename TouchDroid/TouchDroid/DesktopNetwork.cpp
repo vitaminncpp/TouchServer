@@ -86,6 +86,7 @@ namespace winrt::TouchDroid::implementation
                 self->listener_.reset();
                 self->link_ = {};
                 self->pairing_ = {};
+                self->session_ = {};
                 self->lastApprovalAttempt_ = 0;
                 if (!self->lastQrUri_.empty()) pairing::secure_clear(self->lastQrUri_.data(), self->lastQrUri_.size());
                 self->lastQrUri_.clear();
@@ -118,6 +119,7 @@ namespace winrt::TouchDroid::implementation
         networkChanged_ = {};
         listener_.reset();
         pairing_ = {};
+        session_ = {};
         if (!lastQrUri_.empty()) pairing::secure_clear(lastQrUri_.data(), lastQrUri_.size());
         lastQrUri_.clear();
     }
@@ -129,6 +131,7 @@ namespace winrt::TouchDroid::implementation
         if (listener_) listener_->refresh();
         link_ = {};
         pairing_ = {};
+        session_ = {};
         render();
     }
 
@@ -156,22 +159,28 @@ namespace winrt::TouchDroid::implementation
                     mask |= (1u << i);
             }
             if (listener_->approve_pairing(attempt_id, mask) && profile_ && profile_->ready()) {
-                peers_ = profile_->peers();
+                peers_ = profile_->peers_snapshot();
                 refreshPeers(peers_.empty() ? 0 : 1);
             }
         }
         pairing_ = listener_->pairing_snapshot();
+        session_ = listener_->session_snapshot();
         render();
     }
 
     void MainWindow::syncNetwork()
     {
         auto s = host_->snapshot();
-        if (simulation_) return;
+        if (simulation_) {
+            session_ = {};
+            return;
+        }
         if (!s.profile_ready || s.paused || s.locked || s.stopped || suspended_) {
+            if (listener_ && (s.paused || s.locked || suspended_)) listener_->stop_for_pause();
             listener_.reset();
             link_ = {};
             pairing_ = {};
+            session_ = {};
             if (s.network != touchdroid::receiver::Network::unavailable) host_->apply(Command::offline);
             return;
         }
@@ -187,11 +196,11 @@ namespace winrt::TouchDroid::implementation
         if (latest.generation != link_.generation) host_->apply(Command::offline);
         link_ = std::move(latest);
         pairing_ = listener_->pairing_snapshot();
+        session_ = listener_->session_snapshot();
         if (link_.state == LinkState::listening) {
             host_->apply(Command::online);
-            auto current = host_->snapshot();
-            listener_->advertise(link_.generation, 0,
-                current.controller != touchdroid::receiver::Controller::none);
+            // Worker drives DNS-SD busy autonomously from slot ownership.
+            listener_->advertise(link_.generation, 0, false);
         } else {
             host_->apply(link_.state == LinkState::port_in_use || link_.state == LinkState::failed ?
                 Command::bind_error : Command::offline);

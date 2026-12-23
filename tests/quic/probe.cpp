@@ -385,6 +385,8 @@ void scenario(std::string_view test) {
 #ifdef TD_NETWORK_TESTS
 #include "listener_tests.hpp"
 #include "pairing_tests.hpp"
+#include "session_tests.hpp"
+#include "input_tests.hpp"
 #endif
 
 int main(int argc, char** argv) {
@@ -396,6 +398,8 @@ int main(int argc, char** argv) {
         std::string_view arg(argv[1]);
         if (arg.substr(0, 4) == "net-") network_test(arg);
         else if (arg.substr(0, 5) == "pair-") touchdroid::windows::network::PairingTest::run(arg);
+        else if (arg.substr(0, 8) == "session-") touchdroid::windows::network::SessionTest::run(arg);
+        else if (arg.substr(0, 6) == "input-") touchdroid::windows::network::InputTest::run(arg);
         else
 #endif
         probe::scenario(argv[1]);

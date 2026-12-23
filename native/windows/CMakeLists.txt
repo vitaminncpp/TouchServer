@@ -54,6 +54,9 @@ add_library(td_listener STATIC
     src/discovery.cpp
     src/quic.cpp
     src/pairing.cpp
+    ../receiver/src/session.cpp
+    ../receiver/src/input_dispatcher.cpp
+    ../receiver/src/input_worker.cpp
     "${qrcodegen_SOURCE_DIR}/cpp/qrcodegen.cpp")
 target_include_directories(td_listener
     PUBLIC include ../receiver/include ../protocol/include ../pin/include
@@ -64,7 +67,7 @@ target_link_libraries(td_listener
     PUBLIC touchdroid::wire
     PRIVATE td_pin ngtcp2_crypto_boringssl_static ngtcp2_static
         ssl crypto ws2_32 dnsapi iphlpapi crypt32 bcrypt ncrypt ole32 oleaut32 uuid
-        ntdll userenv advapi32)
+        ntdll userenv advapi32 synchronization)
 if(MSVC)
     target_compile_options(td_listener PRIVATE /W4 /permissive-)
 endif()

@@ -1,6 +1,6 @@
 # TouchDroid Desktop implementation plan
 
-[Implementation guide](README.md) · Windows receiver · Version 1.0 · **Phase 07 desktop QR and PIN enrollment implemented · physical Android AC-02/03/04 and Phase 02/05 checks open**
+[Implementation guide](README.md) · Windows receiver · Version 1.0 · **Phase 09 passed 87/87 x64 Debug tests and 23/23 x64 native Release tests. Real desktop input starts in Phase 10.**
 
 The [WinUI solution](../../TouchDroid.slnx) targets x86, x64 and ARM64. The [main window](../../TouchDroid/TouchDroid/MainWindow.xaml) runs a private-network receiver with an optional simulation in the signed-in user's desktop session. Leave the original TouchServer repository and its listeners out of the build.
 
@@ -70,7 +70,7 @@ Use the [library evaluation criteria](technology-stack.md#shared-protocol-and-tr
 
 ## Phase 03. Implement the portable protocol boundary
 
-[Desktop AC-06 report, shared archive and checksums](phase-03-codec.md) · x64 and x86 passed. ARM64 cross-built. Android execution and Phase 09 input-ordering checks remain open.
+[Desktop AC-06 report, shared archive and checksums](phase-03-codec.md) · x64 and x86 passed. ARM64 cross-built. Android execution remains open. See [Phase 09](phase-09-input.md) for the desktop input-ordering checks.
 
 - [x] **03.1 Establish one schema and registry.**
   - [x] Cover all 24 [message kinds](../specifications/protocol-specification.md#message-registry), including exact field tags, types, presence, directions, channels and allowed connection states.
@@ -152,32 +152,36 @@ Use the [library evaluation criteria](technology-stack.md#shared-protocol-and-tr
 
 ## Phase 08. Admit, monitor and revoke a single controller
 
-- [ ] **08.1 Establish the session.**
-  - [ ] Require a new mutually authenticated control connection and stored peer pin. Reject incompatible ALPN, missing DATAGRAM support and stale identity without falling back to pairing.
-  - [ ] Validate Hello and reserve the single controller slot atomically. Enforce the five-second admission deadline, return Ready with a fresh session ID and free the slot on failure.
-  - [ ] Intersect features and policy. Test full support 127, initial grants 31, minimum peer 3, each denied bit and a controller with no effective grants.
-- [ ] **08.2 Enforce authorization and monitor liveness.**
-  - [ ] Check admission, session generation and current grants at dispatch. Keep control messages separate from input and clipboard work.
-  - [ ] Report the admitted peer, effective permissions and matched Ping/Pong RTT. Leave latency unavailable until measured.
-  - [ ] Use the fake clock to verify Ping at two seconds of silence, suspension at four and closure at eight. Keep the transport idle timeout above the application deadline.
-- [ ] **08.3 Make local termination authoritative.**
-  - [ ] Invalidate the session before accepting further work on pause, lock, disconnect, revocation or grant change. Clear queues, release owned inputs and apply the [close codes](../protocols/session-management.md#errors-and-closure) without waiting for the peer.
-  - [ ] Route cleanup through one repeatable path. Test overlapping lock, network loss and exit notifications, including a stale callback after a new session starts.
-  - [ ] Confirm reconnect uses new state after an address change. Verify explicit disconnect stops retries and a revoked phone cannot regain access.
-- [ ] **Exit 08.** Attach AC-05, AC-07, AC-08 and AC-10 results with simulated effects. Race two phones and demonstrate exactly one Ready, one busy response and no disruption to the admitted controller.
+[Phase 08 session report](phase-08-sessions.md) · x64 Debug passed 13/13 native, 44/44 transport and 6/6 protocol tests. All 15 session cases passed three consecutive runs with simulated effects. The unsigned MSIX built successfully. Physical Android interoperability, the live-LAN WinUI walkthrough and x86/ARM64 remain open.
+
+- [x] **08.1 Establish the session.**
+  - [x] Require a new mutually authenticated control connection and stored peer pin. Reject incompatible ALPN, missing DATAGRAM support and stale identity without falling back to pairing.
+  - [x] Validate Hello and reserve the single controller slot atomically. Enforce the five-second admission deadline, return Ready with a fresh session ID and free the slot on failure.
+  - [x] Intersect features and policy. Test full support 127, initial grants 31, minimum peer 3, each denied bit and a controller with no effective grants.
+- [x] **08.2 Enforce authorization and monitor liveness.**
+  - [x] Check admission, session generation and current grants at dispatch. Keep control messages separate from input and clipboard work.
+  - [x] Report the admitted peer, effective permissions and matched Ping/Pong RTT. Leave latency unavailable until measured.
+  - [x] Use the fake clock to verify Ping at two seconds of silence, suspension at four and closure at eight. Keep the transport idle timeout above the application deadline.
+- [ ] **08.3 Make local termination authoritative.** *(Desktop regressions passed. Physical reconnect checks remain open.)*
+  - [x] Invalidate the session before accepting further work on pause, lock, disconnect, revocation or grant change. Clear queues, release owned inputs and apply the [close codes](../protocols/session-management.md#errors-and-closure) without waiting for the peer.
+  - [x] Route cleanup through one repeatable path. Test overlapping lock, network loss and exit notifications, including a stale callback after a new session starts.
+  - [ ] Confirm reconnect uses new state after an address change. Verify explicit disconnect stops retries and a revoked phone cannot regain access. *(Loopback verified fresh session IDs and local disconnection. Android retry behavior still needs a physical peer.)*
+- [ ] **Exit 08.** Attach AC-05, AC-07, AC-08 and AC-10 results with simulated effects. Race two phones and demonstrate exactly one Ready, one busy response and no disruption to the admitted controller. *(Loopback/unit tests and x64 Debug package build passed; physical Android interoperability, live-LAN WinUI theme walkthrough and x86/ARM64 remain open.)*
 
 ## Phase 09. Prove input ordering and recovery without desktop effects
 
-- [ ] **09.1 Build the serialized dispatcher.**
-  - [ ] Start each session with epoch 1, sequence 0 and zero totals. Preserve signed pointer fractions and scroll remainders across epochs.
-  - [ ] Accept strictly newer motion only in the active epoch. Coalesce pending motion and discard duplicate, stale and future datagrams. Bound reliable queues and define the overload shutdown threshold.
-  - [ ] Validate the entire ordered operation, including permissions and final motion, before any effect. Reconcile remaining displacement once and advance the epoch.
-  - [ ] Exercise no-motion transitions, denied pointer grants, counter boundaries, unequal totals at an equal sequence, and reordered button or modifier events.
-- [ ] **09.2 Prove held-input safety.**
-  - [ ] Track keys and buttons owned by the current session. Reject duplicate downs, unmatched ups and inconsistent Held snapshots.
-  - [ ] Start the one-second watchdog on the first down. Verify matching snapshots every 250 ms renew it and the last release cancels it. Keep the deadline independent of UI, motion and Ping traffic.
-  - [ ] Simulate cancellation, loss, overload and partial injection failure. Check the recorded release list excludes local inputs and cleanup runs exactly once.
-- [ ] **Exit 09.** Attach deterministic traces for AC-06, AC-11 and AC-13. In the [loss example](../protocols/input-commands.md#packet-loss-example), verify +22 pixels total, the final +6 before the button event and no motion from a late duplicate. Reject invalid operations without partial effects.
+[Phase 09 report](phase-09-input.md) · x64 Debug passed `Native` 23/23, `Transport` 58/58 and `Protocol` 6/6. Built the unsigned Debug MSIX. All 39 native input, QUIC input and session tests passed three repeated runs. Release coverage is limited to x64 `Native` 23/23. x86 and ARM64 remain open. Only the recording adapter was exercised.
+
+- [x] **09.1 Build the serialized dispatcher.**
+  - [x] Start each session with epoch 1, sequence 0 and zero totals. Preserve signed pointer fractions and scroll remainders across epochs.
+  - [x] Accept strictly newer motion only in the active epoch. Coalesce pending motion and discard duplicate, stale and future datagrams. Run input on a dedicated worker. Close with code 9 on a 65th pending reliable command or at 100 ms of queue age.
+  - [x] Validate the entire ordered operation, including permissions and final motion, before any effect. Reconcile remaining displacement once and advance the epoch.
+  - [x] Exercise no-motion transitions, denied pointer grants, counter boundaries, unequal totals at an equal sequence, and reordered button or modifier events.
+- [x] **09.2 Prove held-input safety.**
+  - [x] Track keys and buttons owned by the current session. Reject duplicate downs, unmatched ups and inconsistent Held snapshots.
+  - [x] Start the one-second watchdog on the first down. Verify matching snapshots every 250 ms renew it and the last release cancels it. Keep the deadline independent of UI, motion and Ping traffic.
+  - [x] Simulate cancellation, loss, overload and partial injection failure. Check the recorded release list excludes local inputs and cleanup runs exactly once.
+- [x] **Exit 09.** Attach deterministic traces for AC-06, AC-11 and AC-13. In the [loss example](../protocols/input-commands.md#packet-loss-example), verify +22 pixels total, the final +6 before the button event and no motion from a late duplicate. Reject invalid operations without partial effects.
 
 ## Phase 10. Enable Windows pointer, keyboard and media input
 

@@ -48,6 +48,7 @@ namespace winrt::TouchDroid::implementation
         std::unique_ptr<touchdroid::windows::Listener> listener_;
         touchdroid::windows::Link link_;
         touchdroid::windows::PairingView pairing_;
+        touchdroid::receiver::SessionView session_;
         std::array<Microsoft::UI::Xaml::Controls::CheckBox, 7> approvalGrants_;
         std::uint64_t lastApprovalAttempt_{};
         std::string lastQrUri_;
@@ -55,6 +56,7 @@ namespace winrt::TouchDroid::implementation
         bool suspended_{};
         bool simulation_{};
         bool prefer6_{};
+        bool peerStorageError_{};
         void observeSession();
         void installTray();
         friend struct HostSmoke;
