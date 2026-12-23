@@ -4,7 +4,11 @@
 #include <ws2tcpip.h>
 #include <mswsock.h>
 #include <touchdroid/network.hpp>
+#include <touchdroid/pairing.hpp>
 #include <array>
+#include <cstdint>
+#include <functional>
+#include <string>
 #include <vector>
 
 namespace touchdroid::windows::network {
@@ -89,9 +93,18 @@ class Quic {
     struct Engine;
     std::unique_ptr<Engine> engine_;
 public:
+    // Legacy constructor for isolated transport tests (closes before admission).
     explicit Quic(Profile& profile, bool pairing);
+    // Enrollment-aware constructor driven by the listener worker.
+    // No input or clipboard adapter is accessible from this class.
+    Quic(Profile& profile, pairing::Window& window, std::string desktop_name,
+         std::function<void()> pairing_changed);
     ~Quic();
     void pump(Socket& socket);
     size_t active() const;
+    void set_pairing_open(bool open);
+    void close_attempt(std::uint64_t attempt_id, std::uint64_t code);
+    void close_all_pairing(std::uint64_t code);
+    bool send_paired(std::uint64_t attempt_id, std::string const& desktop_name);
 };
 } // namespace touchdroid::windows::network

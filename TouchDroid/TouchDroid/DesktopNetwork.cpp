@@ -1,11 +1,62 @@
 #include "pch.h"
 #include "MainWindow.xaml.h"
+#include <robuffer.h>
+#include <winrt/Microsoft.UI.Xaml.Media.Imaging.h>
 #include <winrt/Windows.Networking.Connectivity.h>
+#include <winrt/Windows.Storage.Streams.h>
 
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
 using namespace touchdroid::windows;
-using Windows::Networking::Connectivity::NetworkInformation;
+using winrt::Windows::Networking::Connectivity::NetworkInformation;
+
+namespace {
+    hstring pairFingerprint(touchdroid::protocol::DeviceId const& id)
+    {
+        constexpr wchar_t hex[] = L"0123456789ABCDEF";
+        std::wstring text;
+        for (size_t i = 0; i < id.size(); ++i) {
+            if (i && i % 2 == 0) text += L' ';
+            text += hex[id[i] >> 4];
+            text += hex[id[i] & 15];
+        }
+        return hstring(text);
+    }
+
+    Media::Imaging::WriteableBitmap qrBitmap(QrMatrix const& matrix)
+    {
+        constexpr int scale = 4;
+        const int side = matrix.size * scale;
+        Media::Imaging::WriteableBitmap bitmap(side, side);
+        auto buffer = bitmap.PixelBuffer();
+        auto access = buffer.as<::Windows::Storage::Streams::IBufferByteAccess>();
+        BYTE* bytes{};
+        if (FAILED(access->Buffer(&bytes)) || !bytes) return bitmap;
+        auto pixels = reinterpret_cast<std::uint32_t*>(bytes);
+        for (int y = 0; y < side; ++y) {
+            int my = y / scale;
+            for (int x = 0; x < side; ++x) {
+                int mx = x / scale;
+                bool dark = matrix.dark[static_cast<size_t>(my) * matrix.size + mx] != 0;
+                pixels[static_cast<size_t>(y) * side + x] = dark ? 0xFF000000u : 0xFFFFFFFFu;
+            }
+        }
+        bitmap.Invalidate();
+        return bitmap;
+    }
+
+    hstring formatPin(std::string const& pin)
+    {
+        if (pin.size() != 6) return {};
+        std::wstring out;
+        out.reserve(7);
+        for (size_t i = 0; i < 6; ++i) {
+            if (i == 3) out += L' ';
+            out += static_cast<wchar_t>(pin[i]);
+        }
+        return hstring(out);
+    }
+}
 
 namespace winrt::TouchDroid::implementation
 {
@@ -34,6 +85,10 @@ namespace winrt::TouchDroid::implementation
                 if (index < 0 || index > 3) return;
                 self->listener_.reset();
                 self->link_ = {};
+                self->pairing_ = {};
+                self->lastApprovalAttempt_ = 0;
+                if (!self->lastQrUri_.empty()) pairing::secure_clear(self->lastQrUri_.data(), self->lastQrUri_.size());
+                self->lastQrUri_.clear();
                 self->host_->apply(Command::offline);
                 self->simulation_ = index != 0;
                 if (index == 1) self->host_->apply(Command::online);
@@ -42,6 +97,19 @@ namespace winrt::TouchDroid::implementation
                 self->render();
             }
         });
+        ApprovePairing().Click([weak](auto&&, auto&&) {
+            if (auto self = weak.get(); self && !self->exiting_) self->decidePairing(true);
+        });
+        DenyPairing().Click([weak](auto&&, auto&&) {
+            if (auto self = weak.get(); self && !self->exiting_) self->decidePairing(false);
+        });
+        constexpr wchar_t const* labels[] = { L"Pointer and scrolling", L"Mouse buttons",
+            L"Keyboard and text", L"Named shortcuts", L"Media", L"Read desktop clipboard",
+            L"Write desktop clipboard" };
+        for (unsigned i = 0; i < approvalGrants_.size(); ++i) {
+            approvalGrants_[i].Content(box_value(labels[i]));
+            ApprovalGrants().Children().Append(approvalGrants_[i]);
+        }
     }
 
     void MainWindow::stopNetwork()
@@ -49,6 +117,9 @@ namespace winrt::TouchDroid::implementation
         if (networkChanged_.value) NetworkInformation::NetworkStatusChanged(networkChanged_);
         networkChanged_ = {};
         listener_.reset();
+        pairing_ = {};
+        if (!lastQrUri_.empty()) pairing::secure_clear(lastQrUri_.data(), lastQrUri_.size());
+        lastQrUri_.clear();
     }
 
     void MainWindow::refreshNetwork()
@@ -57,6 +128,39 @@ namespace winrt::TouchDroid::implementation
         host_->apply(Command::offline);
         if (listener_) listener_->refresh();
         link_ = {};
+        pairing_ = {};
+        render();
+    }
+
+    void MainWindow::toggleLivePairing()
+    {
+        if (simulation_ || exiting_ || !listener_) return;
+        if (pairing_.phase == PairingPhase::open || pairing_.phase == PairingPhase::pending_approval)
+            listener_->close_pairing();
+        else if (pairing_.phase == PairingPhase::closed)
+            listener_->open_pairing();
+        pairing_ = listener_->pairing_snapshot();
+        render();
+    }
+
+    void MainWindow::decidePairing(bool approve)
+    {
+        if (simulation_ || exiting_ || !listener_ || !pairing_.pending) return;
+        auto attempt_id = pairing_.pending->attempt_id;
+        if (!approve) {
+            listener_->deny_pairing(attempt_id);
+        } else {
+            unsigned mask = 0;
+            for (unsigned i = 0; i < approvalGrants_.size(); ++i) {
+                if (approvalGrants_[i].IsChecked() && approvalGrants_[i].IsChecked().Value())
+                    mask |= (1u << i);
+            }
+            if (listener_->approve_pairing(attempt_id, mask) && profile_ && profile_->ready()) {
+                peers_ = profile_->peers();
+                refreshPeers(peers_.empty() ? 0 : 1);
+            }
+        }
+        pairing_ = listener_->pairing_snapshot();
         render();
     }
 
@@ -67,6 +171,7 @@ namespace winrt::TouchDroid::implementation
         if (!s.profile_ready || s.paused || s.locked || s.stopped || suspended_) {
             listener_.reset();
             link_ = {};
+            pairing_ = {};
             if (s.network != touchdroid::receiver::Network::unavailable) host_->apply(Command::offline);
             return;
         }
@@ -81,15 +186,102 @@ namespace winrt::TouchDroid::implementation
         auto latest = listener_->snapshot();
         if (latest.generation != link_.generation) host_->apply(Command::offline);
         link_ = std::move(latest);
+        pairing_ = listener_->pairing_snapshot();
         if (link_.state == LinkState::listening) {
             host_->apply(Command::online);
             auto current = host_->snapshot();
-            listener_->advertise(link_.generation, current.pairing_seconds,
+            listener_->advertise(link_.generation, 0,
                 current.controller != touchdroid::receiver::Controller::none);
         } else {
             host_->apply(link_.state == LinkState::port_in_use || link_.state == LinkState::failed ?
                 Command::bind_error : Command::offline);
         }
+    }
+
+    void MainWindow::renderPairing()
+    {
+        auto s = host_->snapshot();
+        if (simulation_ || !s.listening()) {
+            PairingPanel().Visibility(Visibility::Collapsed);
+            ApprovalPanel().Visibility(Visibility::Collapsed);
+            if (!lastQrUri_.empty()) pairing::secure_clear(lastQrUri_.data(), lastQrUri_.size());
+            lastQrUri_.clear();
+            QrImage().Source(nullptr);
+            PinCode().Text(L"");
+            lastApprovalAttempt_ = 0;
+            return;
+        }
+
+        if (pairing_.phase == PairingPhase::open) {
+            Pair().IsEnabled(true);
+            Pair().Content(box_value(L"Close"));
+            wchar_t text[64]{};
+            if (pairing_.failures > 0)
+                swprintf_s(text, L"%u of %u failed  \u00b7  %d:%02d left",
+                           pairing_.failures, pairing::max_failures,
+                           pairing_.remaining_seconds / 60, pairing_.remaining_seconds % 60);
+            else
+                swprintf_s(text, L"%d:%02d left",
+                           pairing_.remaining_seconds / 60, pairing_.remaining_seconds % 60);
+            PairDetail().Text(text);
+            PinCode().Text(formatPin(pairing_.pin));
+            if (pairing_.qr_uri != lastQrUri_) {
+                if (!lastQrUri_.empty()) pairing::secure_clear(lastQrUri_.data(), lastQrUri_.size());
+                lastQrUri_ = pairing_.qr_uri;
+                if (pairing_.qr.size > 0) QrImage().Source(qrBitmap(pairing_.qr));
+                else QrImage().Source(nullptr);
+            }
+            PairingPanel().Visibility(Visibility::Visible);
+            ApprovalPanel().Visibility(Visibility::Collapsed);
+            lastApprovalAttempt_ = 0;
+            return;
+        }
+
+        if (!lastQrUri_.empty()) pairing::secure_clear(lastQrUri_.data(), lastQrUri_.size());
+        lastQrUri_.clear();
+        QrImage().Source(nullptr);
+        PinCode().Text(L"");
+        PairingPanel().Visibility(Visibility::Collapsed);
+
+        if (pairing_.phase == PairingPhase::pending_approval && pairing_.pending) {
+            auto const& p = *pairing_.pending;
+            Pair().IsEnabled(true);
+            Pair().Content(box_value(L"Close"));
+            wchar_t timer[48]{};
+            swprintf_s(timer, L"Approve within %d s", p.remaining_seconds);
+            PairDetail().Text(L"Pending approval");
+            ApprovalName().Text(to_hstring(p.label));
+            ApprovalFingerprint().Text(pairFingerprint(p.id));
+            ApprovalNote().Text(p.existing_grants.has_value()
+                ? L"Already paired. Existing permissions are kept unless you change them below."
+                : L"Verify this fingerprint matches your phone before approving.");
+            ApprovalTimer().Text(timer);
+            if (lastApprovalAttempt_ != p.attempt_id) {
+                lastApprovalAttempt_ = p.attempt_id;
+                unsigned initial = p.existing_grants.value_or(31u);
+                for (unsigned i = 0; i < approvalGrants_.size(); ++i) {
+                    approvalGrants_[i].IsChecked((initial & (1u << i)) != 0);
+                }
+            }
+            ApprovalPanel().Visibility(Visibility::Visible);
+            return;
+        }
+
+        lastApprovalAttempt_ = 0;
+        ApprovalPanel().Visibility(Visibility::Collapsed);
+
+        if (pairing_.phase == PairingPhase::cooldown) {
+            Pair().IsEnabled(false);
+            Pair().Content(box_value(L"Open"));
+            wchar_t text[48]{};
+            swprintf_s(text, L"Cooldown  \u00b7  %d s left", pairing_.cooldown_seconds);
+            PairDetail().Text(text);
+            return;
+        }
+
+        Pair().IsEnabled(true);
+        Pair().Content(box_value(L"Open"));
+        PairDetail().Text(L"Closed");
     }
 
     hstring MainWindow::displayedAddress() const
@@ -137,5 +329,6 @@ namespace winrt::TouchDroid::implementation
             firewall == Firewall::verified ? L"Private UDP rule for this app and local subnet" :
             firewall == Firewall::blocked ? L"Windows blocks inbound traffic" :
             L"Could not verify a matching private UDP rule");
+        renderPairing();
     }
 }

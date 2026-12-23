@@ -348,7 +348,8 @@ namespace winrt::TouchDroid::implementation
             else w.navigate(Page::settings);
         });
         click(Pair(), [](auto& w) {
-            w.apply(w.host_->snapshot().pairing_seconds ? Command::close_pairing : Command::open_pairing);
+            if (!w.simulation_) w.toggleLivePairing();
+            else w.apply(w.host_->snapshot().pairing_seconds ? Command::close_pairing : Command::open_pairing);
         });
         click(Forget(), [](auto& w) {
             if (w.PeerChoice().SelectedIndex() > 0) w.updateProfile(Change::forget);

@@ -1,0 +1,18 @@
+[package]
+name = "td-pin"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "td_pin"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+pakery-core = "=0.6.2"
+pakery-crypto = { version = "=0.6.2", default-features = false, features = ["p256", "spake2"] }
+pakery-spake2 = { version = "=0.6.2", default-features = false }
+getrandom = { version = "=0.4.3", features = ["sys_rng"] }
+rand_core = "=0.10.1"
+scrypt = { version = "=0.11.0", default-features = false }
+zeroize = "1.8"

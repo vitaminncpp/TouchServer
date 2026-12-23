@@ -164,6 +164,32 @@
                                 </StackPanel>
                                 <Button Grid.Column="2" x:Name="Pair" Style="{StaticResource Pill}" />
                             </Grid>
+                            <Grid x:Name="PairingPanel" Style="{StaticResource Tile}" Visibility="Collapsed">
+                                <StackPanel Spacing="12" HorizontalAlignment="Center">
+                                    <Border Background="#FFFFFFFF" CornerRadius="10" Padding="8" HorizontalAlignment="Center">
+                                        <Image x:Name="QrImage" Width="212" Height="212" Stretch="Uniform" />
+                                    </Border>
+                                    <TextBlock x:Name="PinCode" FontFamily="Consolas" FontSize="28" FontWeight="SemiBold"
+                                               HorizontalAlignment="Center" CharacterSpacing="120" />
+                                    <TextBlock x:Name="PairingHint" Text="Scan with TouchDroid or enter this PIN on your phone. Keep this code private."
+                                               Style="{StaticResource Detail}" TextAlignment="Center" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Grid>
+                            <Grid x:Name="ApprovalPanel" Style="{StaticResource Tile}" Visibility="Collapsed">
+                                <StackPanel Spacing="10">
+                                    <TextBlock Text="Approve pairing request" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="ApprovalName" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="ApprovalFingerprint" FontFamily="Consolas" FontSize="12"
+                                               Style="{StaticResource Detail}" IsTextSelectionEnabled="True" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="ApprovalNote" Style="{StaticResource Detail}" TextWrapping="Wrap" />
+                                    <StackPanel x:Name="ApprovalGrants" Spacing="2" />
+                                    <TextBlock x:Name="ApprovalTimer" Style="{StaticResource Detail}" />
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <Button x:Name="ApprovePairing" Content="Approve" Style="{StaticResource Primary}" />
+                                        <Button x:Name="DenyPairing" Content="Deny" Style="{StaticResource Pill}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Grid>
                             <TextBlock Style="{StaticResource Heading}" Text="Client permissions" Margin="3,10,3,0" />
                             <Grid Style="{StaticResource Tile}">
                                 <StackPanel Spacing="12">

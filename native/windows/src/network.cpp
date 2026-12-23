@@ -339,15 +339,39 @@ namespace touchdroid::windows {
 using namespace network;
 using namespace std::chrono;
 
+namespace {
+std::string narrow_utf8(std::wstring_view text) {
+    if (text.empty()) return {};
+    int needed = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
+                                     nullptr, 0, nullptr, nullptr);
+    if (needed <= 0) return {};
+    std::string out(static_cast<std::size_t>(needed), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
+                        out.data(), needed, nullptr, nullptr);
+    return out;
+}
+} // namespace
+
 struct Listener::Worker {
+    struct ApprovalRequest {
+        std::uint64_t attempt_id{};
+        unsigned grants{};
+    };
     std::shared_ptr<Profile> profile;
     std::function<void()> notify;
     std::shared_ptr<Platform> platform;
     std::mutex mutex;
     std::condition_variable wake;
     bool stop{}, recheck{}, busy{};
+    bool req_open{}, req_close{};
+    std::optional<ApprovalRequest> req_approve;
+    std::optional<std::uint64_t> req_deny;
+    bool last_open_ok{};
+    bool last_approve_ok{};
+    std::uint64_t command_seq{}, handled_seq{};
     steady_clock::time_point open_until{};
     Link current;
+    PairingView current_pairing;
     std::thread thread;
 
     Worker(std::shared_ptr<Profile> p, std::function<void()> callback, std::shared_ptr<Platform> environment)
@@ -357,16 +381,20 @@ struct Listener::Worker {
             std::lock_guard lock(mutex);
             stop = true;
         }
-        wake.notify_one();
+        wake.notify_all();
         thread.join();
     }
 
-    void publish(Link const& next) {
+    void publish(Link const& next, PairingView const& pair_next, bool pair_changed) {
+        bool link_changed = false;
         {
             std::lock_guard lock(mutex);
-            if (stop || recheck || (next.state == current.state && next.generation == current.generation &&
-                next.discovery == current.discovery && next.firewall == current.firewall)) return;
+            if (stop || recheck) return;
+            link_changed = next.state != current.state || next.generation != current.generation ||
+                next.discovery != current.discovery || next.firewall != current.firewall;
+            if (!link_changed && !pair_changed) return;
             current = next;
+            current_pairing = pair_next;
         }
         notify();
     }
@@ -381,7 +409,7 @@ struct Listener::Worker {
         } catch (...) {
             Link failed;
             failed.state = LinkState::failed;
-            publish(failed);
+            publish(failed, PairingView{}, true);
         }
         if (sockets) WSACleanup();
         if (SUCCEEDED(hr)) CoUninitialize();
@@ -391,15 +419,27 @@ struct Listener::Worker {
         wchar_t computer[MAX_COMPUTERNAME_LENGTH + 1]{};
         DWORD length = ARRAYSIZE(computer);
         check(GetComputerNameW(computer, &length) != FALSE);
+        std::string desktop_name = narrow_utf8(computer);
+        if (desktop_name.size() > 64) desktop_name.resize(64);
         Adapter selected;
         Link status;
-        bool pairing{}, occupied{};
+        pairing::Window window;
+        bool legacy_pairing{}, occupied{};
+        bool active_pair_flag{};
+        bool pairing_dirty = true;
+        int last_pair_sec = -1, last_cool_sec = -1;
+        PairingPhase last_phase = PairingPhase::closed;
+        std::uint64_t last_attempt = 0;
+        unsigned last_failures = 0;
         auto probe = steady_clock::now();
         auto policy = probe, retry = probe;
         std::vector<std::unique_ptr<Socket>> udp;
         std::unique_ptr<Quic> service;
         std::unique_ptr<Announcement> dns;
+
         auto clear = [&] {
+            if (service) service->close_all_pairing(pairing::close_paused);
+            window.close();
             dns.reset();
             service.reset();
             udp.clear();
@@ -407,39 +447,56 @@ struct Listener::Worker {
             auto next = status.generation + 1;
             status = {};
             status.generation = next;
+            pairing_dirty = true;
             std::lock_guard lock(mutex);
             open_until = {};
-            pairing = occupied = busy = false;
+            legacy_pairing = occupied = busy = active_pair_flag = false;
         };
+
+        auto host_for_qr = [&]() -> std::string {
+            auto addr = status.ipv4.empty() ? status.ipv6 : status.ipv4;
+            return narrow_utf8(addr);
+        };
+
         for (;;) {
-            bool forced{}, changed{};
+            bool forced{}, changed{}, do_open{}, do_close{};
+            std::optional<ApprovalRequest> do_approve;
+            std::optional<std::uint64_t> do_deny;
             {
                 std::unique_lock lock(mutex);
                 wake.wait_for(lock, service ? 10ms : 250ms, [&] {
-                    return stop || recheck || (steady_clock::now() < open_until) != pairing || busy != occupied;
+                    return stop || recheck || req_open || req_close || req_approve.has_value() ||
+                        req_deny.has_value() || (steady_clock::now() < open_until) != legacy_pairing ||
+                        busy != occupied;
                 });
-                if (stop) break;
+                if (stop) {
+                    if (service) service->close_all_pairing(pairing::close_paused);
+                    window.close();
+                    break;
+                }
                 forced = std::exchange(recheck, false);
+                do_open = std::exchange(req_open, false);
+                do_close = std::exchange(req_close, false);
+                do_approve = std::exchange(req_approve, std::nullopt);
+                do_deny = std::exchange(req_deny, std::nullopt);
                 bool open = steady_clock::now() < open_until;
-                if (open != pairing || busy != occupied) {
-                    pairing = open;
+                if (open != legacy_pairing || busy != occupied) {
+                    legacy_pairing = open;
                     occupied = busy;
                     changed = true;
                 }
             }
             auto time = steady_clock::now();
             try {
-                if (forced) { clear(); publish(status); }
-                else if (changed && service) {
-                    dns.reset();
-                    service = std::make_unique<Quic>(*profile, pairing);
-                    retry = time;
+                if (forced) {
+                    clear();
+                    publish(status, window.view(time), true);
                 }
                 if (forced || time >= probe) {
                     probe = time + seconds(2);
                     auto next = select_private(platform->adapters());
                     if (!(next == selected) || !service) {
-                        if (service) { clear(); publish(status); }
+                        if (service) { clear(); publish(status, window.view(time), true); }
                         status.state = LinkState::no_private_network;
                         if (next.up) {
                             selected = next;
@@ -458,7 +515,9 @@ struct Listener::Worker {
                                 udp.push_back(std::move(socket));
                             }
                             if (!udp.empty()) {
-                                service = std::make_unique<Quic>(*profile, false);
+                                service = std::make_unique<Quic>(*profile, window, desktop_name, [&] {
+                                    pairing_dirty = true;
+                                });
                                 status.ipv4 = selected.v4.text();
                                 status.ipv6 = selected.v6.text();
                                 status.state = LinkState::listening;
@@ -468,6 +527,78 @@ struct Listener::Worker {
                         }
                     }
                 }
+
+                // Process explicit local pairing commands.
+                if (do_open) {
+                    bool ok = false;
+                    if (service && profile->ready()) {
+                        auto unix_now = duration_cast<seconds>(system_clock::now().time_since_epoch()).count();
+                        ok = window.open(time, unix_now, host_for_qr(), status.port, profile->device_id());
+                        if (ok) { pairing_dirty = true; changed = true; }
+                    }
+                    std::lock_guard lock(mutex);
+                    last_open_ok = ok;
+                    handled_seq = command_seq;
+                    wake.notify_all();
+                }
+                if (do_close) {
+                    if (service) service->close_all_pairing(pairing::close_auth_failed);
+                    window.close();
+                    pairing_dirty = true;
+                    changed = true;
+                }
+                if (do_deny) {
+                    if (service) service->close_attempt(*do_deny, pairing::close_auth_failed);
+                    window.cancel_pending(*do_deny);
+                    pairing_dirty = true;
+                    changed = true;
+                }
+                if (do_approve) {
+                    bool ok = false;
+                    Profile::Id peer_id{};
+                    std::string label;
+                    if (service && profile->ready() && do_approve->grants <= 127 &&
+                        window.can_approve(time, do_approve->attempt_id, peer_id, label)) {
+                        if (profile->save(peer_id, {label, do_approve->grants})) {
+                            ok = service->send_paired(do_approve->attempt_id, desktop_name);
+                            window.consume(do_approve->attempt_id);
+                        } else {
+                            // Never send Paired or consume trust on persistence failure.
+                            service->close_attempt(do_approve->attempt_id, pairing::close_failure);
+                            window.cancel_pending(do_approve->attempt_id);
+                        }
+                        pairing_dirty = true;
+                        changed = true;
+                    }
+                    std::lock_guard lock(mutex);
+                    last_approve_ok = ok;
+                    handled_seq = command_seq;
+                    wake.notify_all();
+                }
+
+                // Advance pairing timers authoritatively on the worker clock.
+                std::uint64_t expired_attempt = 0;
+                if (window.tick(time, &expired_attempt)) {
+                    if (expired_attempt && service) {
+                        auto code = window.view(time).phase == PairingPhase::cooldown
+                            ? pairing::close_cooldown : pairing::close_timeout;
+                        service->close_attempt(expired_attempt, code);
+                    }
+                    pairing_dirty = true;
+                    changed = true;
+                }
+
+                bool effective_pair = window.is_open(time) || legacy_pairing;
+                if (effective_pair != active_pair_flag) {
+                    active_pair_flag = effective_pair;
+                    changed = true;
+                }
+                if (changed && service) {
+                    service->set_pairing_open(effective_pair);
+                    if (!effective_pair) service->close_all_pairing(pairing::close_auth_failed);
+                    dns.reset();
+                    retry = time;
+                }
                 if (service) {
                     if (!profile->ready()) throw std::runtime_error("Certificate expired");
                     if (time >= policy) {
@@ -475,17 +606,31 @@ struct Listener::Worker {
                         policy = time + seconds(30);
                     }
                     if (time >= retry && (!dns || dns->status() == Publication::failed)) {
-                        dns = platform->publish(selected, records(computer, status.port, pairing, occupied));
+                        dns = platform->publish(selected, records(computer, status.port, active_pair_flag, occupied));
                         retry = time + seconds(30);
                     }
                     status.discovery = dns ? dns->status() : Publication::off;
                     for (auto& socket : udp) service->pump(*socket);
                 }
-                publish(status);
+
+                auto pv = window.view(time);
+                bool pv_changed = pairing_dirty || pv.phase != last_phase ||
+                    pv.remaining_seconds != last_pair_sec || pv.cooldown_seconds != last_cool_sec ||
+                    pv.failures != last_failures ||
+                    (pv.pending ? pv.pending->attempt_id : 0) != last_attempt;
+                if (pv_changed) {
+                    pairing_dirty = false;
+                    last_phase = pv.phase;
+                    last_pair_sec = pv.remaining_seconds;
+                    last_cool_sec = pv.cooldown_seconds;
+                    last_failures = pv.failures;
+                    last_attempt = pv.pending ? pv.pending->attempt_id : 0;
+                }
+                publish(status, pv, pv_changed);
             } catch (...) {
                 clear();
                 status.state = LinkState::failed;
-                publish(status);
+                publish(status, window.view(time), true);
                 probe = time + seconds(2);
             }
         }
@@ -501,6 +646,38 @@ Listener::~Listener() = default;
 Link Listener::snapshot() const {
     std::lock_guard lock(worker_->mutex);
     return worker_->current;
+}
+PairingView Listener::pairing_snapshot() const {
+    std::lock_guard lock(worker_->mutex);
+    return worker_->current_pairing;
+}
+bool Listener::open_pairing() {
+    std::unique_lock lock(worker_->mutex);
+    if (worker_->stop) return false;
+    auto target = ++worker_->command_seq;
+    worker_->req_open = true;
+    worker_->wake.notify_all();
+    worker_->wake.wait(lock, [&] { return worker_->stop || worker_->handled_seq >= target; });
+    return !worker_->stop && worker_->last_open_ok;
+}
+void Listener::close_pairing() {
+    std::lock_guard lock(worker_->mutex);
+    worker_->req_close = true;
+    worker_->wake.notify_all();
+}
+bool Listener::approve_pairing(std::uint64_t attempt_id, unsigned grants) {
+    std::unique_lock lock(worker_->mutex);
+    if (worker_->stop || !attempt_id || grants > 127) return false;
+    auto target = ++worker_->command_seq;
+    worker_->req_approve = Worker::ApprovalRequest{attempt_id, grants};
+    worker_->wake.notify_all();
+    worker_->wake.wait(lock, [&] { return worker_->stop || worker_->handled_seq >= target; });
+    return !worker_->stop && worker_->last_approve_ok;
+}
+void Listener::deny_pairing(std::uint64_t attempt_id) {
+    std::lock_guard lock(worker_->mutex);
+    worker_->req_deny = attempt_id;
+    worker_->wake.notify_all();
 }
 void Listener::advertise(unsigned long long generation, int remaining_seconds, bool busy) {
     std::lock_guard lock(worker_->mutex);

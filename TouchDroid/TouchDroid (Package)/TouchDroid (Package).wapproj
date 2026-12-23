@@ -52,6 +52,11 @@
   <ItemGroup>
     <Content Include="Notices\BoringSSL.txt" />
     <Content Include="Notices\ngtcp2.txt" />
+    <Content Include="Notices\protobuf.txt" />
+    <Content Include="Notices\abseil.txt" />
+    <Content Include="Notices\qrcodegen.txt" />
+    <Content Include="Notices\pakery.txt" />
+    <Content Include="Notices\scrypt.txt" />
     <Content Include="Images\SplashScreen.scale-200.png" />
     <Content Include="Images\LockScreenLogo.scale-200.png" />
     <Content Include="Images\Square150x150Logo.scale-200.png" />

@@ -39,11 +39,18 @@ namespace winrt::TouchDroid::implementation
         void refreshNetwork();
         void syncNetwork();
         void renderNetwork();
+        void renderPairing();
+        void toggleLivePairing();
+        void decidePairing(bool approve);
         hstring networkReason() const;
         hstring displayedAddress() const;
         void stopNetwork();
         std::unique_ptr<touchdroid::windows::Listener> listener_;
         touchdroid::windows::Link link_;
+        touchdroid::windows::PairingView pairing_;
+        std::array<Microsoft::UI::Xaml::Controls::CheckBox, 7> approvalGrants_;
+        std::uint64_t lastApprovalAttempt_{};
+        std::string lastQrUri_;
         winrt::event_token networkChanged_{};
         bool suspended_{};
         bool simulation_{};

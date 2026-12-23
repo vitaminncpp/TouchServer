@@ -20,12 +20,34 @@ foreach(case pair control missing-cert desktop-pin peer-pin version no-datagram 
 endforeach()
 
 if(TARGET td_listener)
+    set(TD_PIN_PEER_MANIFEST "${CMAKE_CURRENT_LIST_DIR}/pin_peer/Cargo.toml")
+    set(TD_PIN_PEER_TARGET_DIR "${CMAKE_BINARY_DIR}/pin-peer-cargo")
+    set(TD_PIN_PEER_LIB "${TD_PIN_PEER_TARGET_DIR}/${TD_RUST_TARGET}/release/td_pin_peer.lib")
+    add_custom_command(
+        OUTPUT "${TD_PIN_PEER_LIB}"
+        COMMAND "${CARGO_EXECUTABLE}" build --release --locked --target "${TD_RUST_TARGET}"
+                --manifest-path "${TD_PIN_PEER_MANIFEST}" --target-dir "${TD_PIN_PEER_TARGET_DIR}"
+        DEPENDS "${TD_PIN_PEER_MANIFEST}" "${CMAKE_CURRENT_LIST_DIR}/pin_peer/src/lib.rs"
+                "${CMAKE_CURRENT_LIST_DIR}/pin_peer/Cargo.lock"
+        COMMENT "Building test-only Rust td_pin_peer staticlib (${TD_RUST_TARGET})"
+        VERBATIM)
+    add_custom_target(td_pin_peer_build DEPENDS "${TD_PIN_PEER_LIB}")
+    add_library(td_pin_peer STATIC IMPORTED GLOBAL)
+    set_target_properties(td_pin_peer PROPERTIES
+        IMPORTED_LOCATION "${TD_PIN_PEER_LIB}"
+        INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_LIST_DIR}/pin_peer")
+    add_dependencies(td_pin_peer td_pin_peer_build)
+
     target_compile_definitions(td_quic_probe PRIVATE TD_NETWORK_TESTS)
     target_sources(td_quic_probe PRIVATE ../../native/windows/src/profile.cpp)
     target_include_directories(td_quic_probe PRIVATE ../../native/windows/src)
-    target_link_libraries(td_quic_probe PRIVATE td_listener)
+    target_link_libraries(td_quic_probe PRIVATE td_listener td_pin_peer)
     foreach(case lifecycle policy bind ipv4 ipv6 pairing closed unknown monitor)
         add_test(NAME listener.${case} COMMAND td_quic_probe net-${case})
         set_tests_properties(listener.${case} PROPERTIES TIMEOUT 20)
+    endforeach()
+    foreach(case window qr-ok qr-wrong qr-mismatch qr-deny qr-persist qr-busy qr-repair qr-cooldown qr-bad-stream pin-ok pin-wrong)
+        add_test(NAME pairing.${case} COMMAND td_quic_probe pair-${case})
+        set_tests_properties(pairing.${case} PROPERTIES TIMEOUT 30)
     endforeach()
 endif()

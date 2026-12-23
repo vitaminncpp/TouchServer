@@ -1,6 +1,6 @@
 # TouchDroid Desktop implementation plan
 
-[Implementation guide](README.md) · Windows receiver · Version 1.0 · **Phase 06 desktop listener implemented · AC-02 field checks and Phase 02 and 05 verification open**
+[Implementation guide](README.md) · Windows receiver · Version 1.0 · **Phase 07 desktop QR and PIN enrollment implemented · physical Android AC-02/03/04 and Phase 02/05 checks open**
 
 The [WinUI solution](../../TouchDroid.slnx) targets x86, x64 and ARM64. The [main window](../../TouchDroid/TouchDroid/MainWindow.xaml) runs a private-network receiver with an optional simulation in the signed-in user's desktop session. Leave the original TouchServer repository and its listeners out of the build.
 
@@ -134,18 +134,20 @@ Use the [library evaluation criteria](technology-stack.md#shared-protocol-and-tr
 
 ## Phase 07. Complete QR and PIN enrollment
 
-- [ ] **07.1 Control the pairing window locally.**
-  - [ ] Start closed. On local request, generate fresh window credentials, show the QR and six-digit PIN with leading zeros, and start the five-minute countdown.
-  - [ ] Allow one pending attempt, enforce per-source rate limits and count failed, abandoned and timed-out challenges across the window. Invalidate both credentials after five failures and enforce the 60-second cooldown.
-  - [ ] Cancel pending approval and clear secrets on expiry, dismissal, pause, screen lock or shutdown. Keep the discovery flag consistent.
+[Phase 07 enrollment report](phase-07-pairing.md) · 29/29 QUIC, listener and pairing tests passed on x64 Debug (`td-pin` 2/2, `Native` 9/9). Unsigned x64 Debug MSIX built with all seven license notices. Physical Android interoperability, camera scanning and x86/ARM64 Rust targets remain open.
+
+- [x] **07.1 Control the pairing window locally.**
+  - [x] Start closed. On local request, generate fresh window credentials, show the QR and six-digit PIN with leading zeros, and start the five-minute countdown.
+  - [x] Allow one pending attempt, enforce per-source rate limits and count failed, abandoned and timed-out challenges across the window. Invalidate both credentials after five failures and enforce the 60-second cooldown.
+  - [x] Cancel pending approval and clear secrets on expiry, dismissal, pause, screen lock or shutdown. Keep the discovery flag consistent.
 - [ ] **07.2 Implement both proof branches.**
-  - [ ] Restrict enrollment to the pairing ALPN and stream 0. Bind the proof to the actual certificate identities. Do not expose any input or clipboard adapter to this handler.
-  - [ ] Generate the prescribed QR URI. Test a valid scan, wrong pin, wrong window, expiry and reuse. Verify with the peer that no secret is sent to a mismatched endpoint.
-  - [ ] Support manual-address and discovered-device PIN pairing with the qualified provider. Exercise success, incorrect PIN and failed confirmation using the [pairing sequence](../protocols/pairing.md#proof-and-approval).
-- [ ] **07.3 Complete desktop approval.**
-  - [ ] Enforce 30 seconds for proof and 60 seconds for approval, bounded by window expiry. Show the pending phone label and fingerprint only after proof.
-  - [ ] Require an explicit local decision for both branches. On approval, save the peer and grants before sending Paired. Consume the window and close enrollment gracefully.
-  - [ ] Test denial, persistence failure, conflicting attempts and lost completion. Verify explicit re-pairing cannot silently increase grants.
+  - [x] Restrict enrollment to the pairing ALPN and stream 0. Bind the proof to the actual certificate identities. Do not expose any input or clipboard adapter to this handler.
+  - [ ] Generate the prescribed QR URI. Test a valid scan, wrong pin, wrong window, expiry and reuse. Verify with the peer that no secret is sent to a mismatched endpoint. *(Desktop URI, QR rendering and loopback peer checks passed; physical Android scan still needed.)*
+  - [ ] Support manual-address and discovered-device PIN pairing with the qualified provider. Exercise success, incorrect PIN and failed confirmation using the [pairing sequence](../protocols/pairing.md#proof-and-approval). *(Desktop `td_pin` + loopback peer checks passed; physical Android peer still needed.)*
+- [x] **07.3 Complete desktop approval.**
+  - [x] Enforce 30 seconds for proof and 60 seconds for approval, bounded by window expiry. Show the pending phone label and fingerprint only after proof.
+  - [x] Require an explicit local decision for both branches. On approval, save the peer and grants before sending Paired. Consume the window and close enrollment gracefully.
+  - [x] Test denial, persistence failure, conflicting attempts and lost completion. Verify explicit re-pairing cannot silently increase grants. *(Tested over loopback QUIC; physical phone re-pairing confirmation remains part of Exit 07.)*
 - [ ] **Exit 07.** Attach AC-03 and AC-04 evidence for both methods with a physical phone. Show that a saved phone remains paired but cannot send input on its enrollment connection.
 
 ## Phase 08. Admit, monitor and revoke a single controller

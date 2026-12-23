@@ -6,8 +6,10 @@
     <ListenerCMake>$(VSInstallDir)Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe</ListenerCMake>
     <ListenerGenerator Condition="'$(VisualStudioVersion)' &gt;= '18.0'">Visual Studio 18 2026</ListenerGenerator>
     <ListenerGenerator Condition="'$(VisualStudioVersion)' &lt; '18.0'">Visual Studio 17 2022</ListenerGenerator>
+    <ListenerDepsProps>$(ListenerBuild)\td_listener_deps.props</ListenerDepsProps>
   </PropertyGroup>
-  <ItemDefinitionGroup>
+  <Import Project="$(ListenerDepsProps)" Condition="Exists('$(ListenerDepsProps)')" />
+  <ItemDefinitionGroup Condition="!Exists('$(ListenerDepsProps)')">
     <Link>
       <AdditionalLibraryDirectories>$(ListenerBuild)\lib\$(Configuration);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <AdditionalDependencies>td_listener.lib;ngtcp2_crypto_boringssl_static.lib;ngtcp2_static.lib;ssl.lib;crypto.lib;ws2_32.lib;dnsapi.lib;iphlpapi.lib;crypt32.lib;ole32.lib;oleaut32.lib;uuid.lib;advapi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
@@ -16,5 +18,6 @@
   <Target Name="BuildDesktopListener" BeforeTargets="Link" Condition="'$(DesignTimeBuild)' != 'true'">
     <Exec Command="&quot;$(ListenerCMake)&quot; -S &quot;$(ListenerSource)&quot; -B &quot;$(ListenerBuild)&quot; -G &quot;$(ListenerGenerator)&quot; -A $(Platform)" />
     <Exec Command="&quot;$(ListenerCMake)&quot; --build &quot;$(ListenerBuild)&quot; --config $(Configuration) --target td_listener" />
+    <Error Condition="!Exists('$(ListenerDepsProps)')" Text="Missing generated listener dependency manifest: $(ListenerDepsProps)" />
   </Target>
 </Project>
