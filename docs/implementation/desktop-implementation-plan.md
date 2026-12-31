@@ -1,8 +1,8 @@
 # TouchDroid Desktop implementation plan
 
-[Implementation guide](README.md) · Windows receiver · Version 1.0 · **[Phase 10 Windows input](phase-10-windows-input.md) passed automated x64 testing.** Controlled Windows and physical-phone checks remain open. **[Phase 11 clipboard](phase-11-clipboard.md) is planned; implementation has not started.**
+[Implementation guide](README.md) · Windows receiver · Version 1.0 · **[Phase 12 WinUI](phase-12-winui.md) passed native, protocol and transport tests on x64.** Controlled Windows and physical-phone checks remain open.
 
-The [WinUI solution](../../TouchDroid.slnx) targets x86, x64 and ARM64. The [main window](../../TouchDroid/TouchDroid/MainWindow.xaml) runs a private-network receiver with an optional simulation in the signed-in user's desktop session. Leave the original TouchServer repository and its listeners out of the build.
+The [WinUI solution](../../TouchDroid.slnx) targets x86, x64 and ARM64. The [main window](../../TouchDroid/TouchDroid/MainWindow.xaml) runs a private-network receiver in the signed-in user's desktop session. Leave the original TouchServer repository and its listeners out of the build.
 
 ## How to track progress
 
@@ -202,29 +202,31 @@ Use the [library evaluation criteria](technology-stack.md#shared-protocol-and-tr
 
 ## Phase 11. Implement independent clipboard transfers
 
-[Phase 11 plan](phase-11-clipboard.md) · Planned. Not yet implemented. Clipboard bits 32 and 64 remain clear (`implemented_features = 31`) until the isolated stream 4 worker and Windows adapter pass automated verification.
+[Phase 11 report](phase-11-clipboard.md) · The desktop advertises all seven features (127). Both clipboard grants default to off. All 119 Debug tests, 41 native Release tests and 141 repeated test executions passed on x64.
 
 - [ ] **11.1 Isolate clipboard work.**
-  - [ ] Use a dedicated worker on stream 4 with one outstanding request, IDs starting at 1 and a session-generation check before access and response.
+  - [x] Use a dedicated worker on stream 4 with one outstanding request, IDs starting at 1 and a session-generation check before access and response. *(Verified with synthetic data.)*
   - [ ] Enforce separate read and write grants, both off initially. Require explicit user action. Keep clipboard content out of diagnostics.
-  - [ ] Convert between Windows Unicode text and UTF-8. Test an empty clear, multibyte boundaries, embedded NUL, the 1,048,576-byte limit, non-text content and clipboard contention.
+  - [x] Convert between Windows Unicode text and UTF-8. Test an empty clear, multibyte boundaries, embedded NUL, the 1,048,576-byte limit, non-text content and clipboard contention. *(Verified with synthetic data.)*
 - [ ] **11.2 Verify completion and cancellation.**
-  - [ ] Map success and failure to the specified Result statuses. Echo the request ID and include returned text only for a successful read.
-  - [ ] Hold back a result during peer testing. Verify the ten-second timeout with liveness maintained, no automatic retry and no dependent paste after uncertainty.
-  - [ ] Revoke access during transfer and reconnect as another phone. Verify no stale payload crosses sessions and a large transfer does not block ordered input.
+  - [x] Map success and failure to the specified Result statuses. Echo the request ID and include returned text only for a successful read. *(Verified with synthetic data.)*
+  - [ ] Hold back a result during peer testing. Verify the ten-second timeout with liveness maintained, no automatic retry and no dependent paste after uncertainty. *(Loopback timeout passed. Android retry and paste behavior remain open.)*
+  - [x] Revoke access during transfer and reconnect as another phone. Verify no stale payload crosses sessions and a large transfer does not block ordered input. *(Verified with synthetic data.)*
 - [ ] **Exit 11.** Attach AC-14 results for both directions, mixed grant combinations, timeout and cancellation. Use synthetic clipboard data throughout.
 
 ## Phase 12. Finish the WinUI workflow and desktop recovery tests
 
-- [ ] **12.1 Replace every simulated screen state.**
-  - [ ] Bind Overview to live receiver status, network, firewall, peer, measured latency and effective grants. Confirm the mockup's sample addresses, PIN and latency never appear as runtime defaults.
-  - [ ] Exercise Quick pairing and the Paired devices list. Distinguish duplicate device names by fingerprint. Confirm offline forget and per-device grants survive restart.
-  - [ ] Verify Input and gestures, smoothing, sign-in startup and tray preferences. Explain the difference between keyboard shortcuts and direct clipboard transfer.
-- [ ] **12.2 Check accessibility and failure recovery.**
-  - [ ] Walk the main controls with keyboard navigation and a screen reader. Verify focus after approval dialogs, descriptive labels, contrast, text scaling and both themes.
-  - [ ] Test first run without an eligible network, permission or firewall uncertainty, occupied port, trust-store failure and expired pairing. Provide a local recovery action for each state.
-  - [ ] Exercise suspend and resume, network switching, lock and unlock, repeated launches, tray recreation and exit during pairing or control.
-  - [ ] Inspect redacted diagnostics and crash-report settings. Check that no key sequence, certificate private material, pairing credential, typed text or clipboard payload is retained.
+[Phase 12 results](phase-12-winui.md#implementation-and-test-record) · The isolated Debug host passed 38 checks across two launches. Physical acceptance remains open. See the [recovery matrix](phase-12-winui.md#recovery-matrix) and [exit criteria](phase-12-winui.md#evidence-and-exit-decision).
+
+- [x] **12.1** Remove simulation and placeholder content from ordinary builds. Preserve the isolated Debug smoke fixture.
+- [ ] **12.2** Verify live Overview, Copy IP, Quick pairing, duplicate names, offline grant edits and Forget across restarts.
+- [ ] **12.3** Check smoothing, sign-in, tray preferences and all four clipboard grant combinations. Distinguish shortcuts from direct transfers.
+- [ ] **12.4** Keep local controls responsive during stalls. Test network and profile failures, suspend, lock, repeated launch, tray recreation and exit.
+- [ ] **12.5** Verify keyboard navigation, Narrator, approval focus, themes, contrast and scaled layouts.
+- [ ] **12.6** Verify the ordinary package and the isolated smoke fixture separately.
+  - [x] Run automated regressions and inspect the ordinary MSIX. The [test record](phase-12-winui.md#implementation-and-test-record) includes hashes and results.
+  - [ ] Inspect the installed ordinary receiver and its accessibility tree on a controlled desktop. Only the isolated fixture ran interactively.
+- [ ] **12.7** Collect physical-device evidence and inspect diagnostics and crash-report settings for sensitive content.
 - [ ] **Exit 12.** Attach the AC-02, AC-08, AC-09 and AC-10 walkthrough with redacted screenshots and restart evidence. Verify that a disconnected phone cannot prevent a local stop or exit.
 
 ## Phase 13. Qualify the packaged release candidate

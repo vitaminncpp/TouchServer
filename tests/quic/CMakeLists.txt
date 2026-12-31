@@ -50,7 +50,7 @@ if(TARGET td_listener)
         add_test(NAME pairing.${case} COMMAND td_quic_probe pair-${case})
         set_tests_properties(pairing.${case} PROPERTIES TIMEOUT 30)
     endforeach()
-    foreach(case ok matrix race framing liveness termination worker pause-reset locked lock-ready pause-health
+    foreach(case local-stop ok matrix race framing liveness termination worker pause-reset locked lock-ready pause-health
                  just-before deadline expiry-cleanup zero-credit partial-credit reset direction)
         add_test(NAME session.${case} COMMAND td_quic_probe session-${case})
         set_tests_properties(session.${case} PROPERTIES TIMEOUT 30)

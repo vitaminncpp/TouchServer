@@ -1,12 +1,13 @@
 #pragma once
 
 #include "MainWindow.g.h"
-#include <touchdroid/host.hpp>
+#include <touchdroid/desktop_state.hpp>
 #include <touchdroid/profile.hpp>
 #include <touchdroid/network.hpp>
 #include <winrt/Windows.ApplicationModel.h>
 #include <array>
 #include <memory>
+#include <set>
 
 namespace winrt::TouchDroid::implementation
 {
@@ -29,26 +30,37 @@ namespace winrt::TouchDroid::implementation
         enum class Change { open, renew, edit, forget };
         winrt::fire_and_forget updateProfile(Change change, unsigned grants = 0);
         void profileLoaded();
-        void refreshPeers(int selected);
+        std::optional<Profile::Id> selectedPeer();
+        void refreshPeers(std::optional<Profile::Id> selected);
         void renderProfile(touchdroid::receiver::Snapshot const& state);
         void changeGrants(unsigned bit);
-        void rememberSample();
         void saveSetting(wchar_t const* key, bool value);
         void checkIdentity();
         void bindNetwork();
         void refreshNetwork();
         void syncNetwork();
         void rememberInputHealth(touchdroid::windows::InputHealth const& health);
-        void retireListener(bool paused);
+        winrt::fire_and_forget retireListener(bool paused);
         void renderNetwork();
         void renderPairing();
-        void toggleLivePairing();
-        void decidePairing(bool approve);
+        winrt::fire_and_forget toggleLivePairing();
+        winrt::fire_and_forget decidePairing(bool approve, std::uint64_t attempt);
         hstring networkReason() const;
         hstring displayedAddress() const;
         void stopNetwork();
         std::shared_ptr<touchdroid::receiver::ClipboardWorker> clipboardWorker_;
-        std::unique_ptr<touchdroid::windows::Listener> listener_;
+        std::shared_ptr<touchdroid::windows::Listener> listener_;
+        touchdroid::receiver::ListenerGeneration generation_;
+        bool retiring_{}, pairingBusy_{}, closeWhenReady_{};
+        std::uint64_t disconnecting_{};
+        winrt::event_token allowClick_{}, rejectClick_{};
+        void showApproval(bool visible);
+        void announce(winrt::hstring const& message);
+        void completeExit();
+        std::wstring announcedState_;
+        winrt::hstring announcedError_;
+        std::set<Profile::Id> failedPeers_;
+        Profile::Id desktopId_{};
         touchdroid::windows::Link link_;
         touchdroid::windows::PairingView pairing_;
         touchdroid::receiver::SessionView session_;
@@ -58,9 +70,13 @@ namespace winrt::TouchDroid::implementation
         std::string lastQrUri_;
         winrt::event_token networkChanged_{};
         bool suspended_{};
-        bool simulation_{};
+#ifdef TD_HOST_SMOKE
+        bool smoke_{};
+        winrt::handle editGate_;
+#else
+        static constexpr bool smoke_ = false;
+#endif
         bool prefer6_{};
-        bool peerStorageError_{};
         void observeSession();
         void installTray();
         friend struct HostSmoke;
@@ -72,7 +88,7 @@ namespace winrt::TouchDroid::implementation
         winrt::fire_and_forget refreshStartup(bool change = false);
         static LRESULT CALLBACK subclass(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
 
-        std::unique_ptr<touchdroid::receiver::Host> host_;
+        std::unique_ptr<touchdroid::receiver::DesktopState> host_;
         std::array<Microsoft::UI::Xaml::Controls::CheckBox, 7> grants_;
         std::shared_ptr<Profile> profile_;
         Profile::Records peers_;

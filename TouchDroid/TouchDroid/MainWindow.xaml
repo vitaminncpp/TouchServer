@@ -21,6 +21,10 @@
                         <Setter Target="Rail.Width" Value="74" />
                         <Setter Target="Brand.Visibility" Value="Collapsed" />
                         <Setter Target="Machine.Visibility" Value="Collapsed" />
+                        <Setter Target="Actions.Orientation" Value="Vertical" />
+                        <Setter Target="HeroInfo.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="SessionAction.(Grid.Row)" Value="1" />
+                        <Setter Target="SessionAction.(Grid.Column)" Value="1" />
                         <Setter Target="Art.Visibility" Value="Collapsed" />
                         <Setter Target="TitleBlock.(Grid.ColumnSpan)" Value="2" />
                         <Setter Target="Actions.(Grid.Column)" Value="0" />
@@ -102,19 +106,19 @@
         </Grid>
         <Border Grid.Column="1" Background="{ThemeResource TDSurface}" CornerRadius="26,0,0,0">
             <ScrollViewer x:Name="Scroll" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel x:Name="Body" Padding="30,24,30,32" Spacing="22" MinWidth="450">
+                <StackPanel x:Name="Body" Padding="30,24,30,32" Spacing="22">
                     <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="16" RowSpacing="8">
                         <StackPanel x:Name="TitleBlock" HorizontalAlignment="Left" Spacing="4">
-                            <StackPanel Orientation="Horizontal" Spacing="12">
-                                <TextBlock x:Name="PageName" FontSize="32" FontWeight="SemiBold" />
-                                <Border Background="{ThemeResource TDSoft}" CornerRadius="12" Padding="10,4" VerticalAlignment="Center">
+                            <StackPanel Spacing="4">
+                                <TextBlock x:Name="PageName" TextWrapping="Wrap" FontSize="32" FontWeight="SemiBold" />
+                                <Border Background="{ThemeResource TDSoft}" CornerRadius="12" HorizontalAlignment="Left" Padding="10,4" VerticalAlignment="Center">
                                     <TextBlock x:Name="ModeLabel" Text="Private LAN" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TDDeep}" />
                                 </Border>
                             </StackPanel>
                             <TextBlock x:Name="Subtitle" Style="{StaticResource Detail}" HorizontalAlignment="Left" />
                         </StackPanel>
                         <StackPanel x:Name="Actions" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="10">
-                            <Button x:Name="CopyIP" Style="{StaticResource Pill}" ToolTipService.ToolTip="Copy the selected IP address">
+                            <Button x:Name="CopyIP" AutomationProperties.Name="Copy selected IP address" IsEnabled="False" Style="{StaticResource Pill}" ToolTipService.ToolTip="Copy the selected IP address">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <FontIcon Glyph="&#xE8C8;" FontSize="15" />
                                     <TextBlock x:Name="CopyText" Text="Copy IP" />
@@ -129,7 +133,9 @@
                         </StackPanel>
                     </Grid>
                     <InfoBar x:Name="ProfileNotice" IsClosable="False" Severity="Error" Title="Receiver unavailable" />
-                    <Grid x:Name="Hero" Background="{ThemeResource TDMint}" CornerRadius="26" Padding="24,20" ColumnSpacing="18" ColumnDefinitions="Auto,*,Auto" MinHeight="154">
+                    <Button x:Name="RetryProfile" Content="Retry loading identity" Style="{StaticResource Pill}" Visibility="Collapsed" />
+                    <Button x:Name="ReviewRequest" Content="Review pairing request" Style="{StaticResource Primary}" Visibility="Collapsed" />
+                    <Grid x:Name="Hero" RowDefinitions="Auto,Auto" RowSpacing="10" Background="{ThemeResource TDMint}" CornerRadius="26" Padding="24,20" ColumnSpacing="18" ColumnDefinitions="Auto,*,Auto" MinHeight="154">
                         <Canvas x:Name="Art" Width="150" Height="112" VerticalAlignment="Center">
                             <Ellipse Width="112" Height="112" Canvas.Left="12" Fill="{ThemeResource TDCard}" Opacity=".42" />
                             <Path Data="M59,86 L75,86 78,97 89,99 89,102 45,102 45,99 56,97 Z" Fill="{ThemeResource TDDeep}" />
@@ -140,8 +146,8 @@
                             <Rectangle Canvas.Top="39" Canvas.Left="102" Width="32" Height="62" RadiusX="5" RadiusY="5" Fill="{ThemeResource TDSoft}" />
                             <Path Data="M113,44 H123 M114,96 H122 M108,66 Q118,56 128,66 M113,71 Q118,66 123,71 M117,76 H119" Stroke="{ThemeResource TDAccent}" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                         </Canvas>
-                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="6">
-                            <TextBlock x:Name="StateLabel" FontWeight="SemiBold" Foreground="{ThemeResource TDDeep}" />
+                        <StackPanel x:Name="HeroInfo" Grid.Column="1" VerticalAlignment="Center" Spacing="6">
+                            <TextBlock x:Name="StateLabel" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="{ThemeResource TDDeep}" />
                             <TextBlock x:Name="HeroTitle" FontSize="25" FontWeight="SemiBold" Foreground="{ThemeResource TDDeep}" TextWrapping="Wrap" />
                             <TextBlock x:Name="HeroDetail" Foreground="{ThemeResource TDDeep}" TextWrapping="Wrap" />
                         </StackPanel>
@@ -167,9 +173,9 @@
                             <Grid x:Name="PairingPanel" Style="{StaticResource Tile}" Visibility="Collapsed">
                                 <StackPanel Spacing="12" HorizontalAlignment="Center">
                                     <Border Background="#FFFFFFFF" CornerRadius="10" Padding="8" HorizontalAlignment="Center">
-                                        <Image x:Name="QrImage" Width="212" Height="212" Stretch="Uniform" />
+                                        <Image x:Name="QrImage" AutomationProperties.Name="Private pairing QR code" Width="212" Height="212" Stretch="Uniform" />
                                     </Border>
-                                    <TextBlock x:Name="PinCode" FontFamily="Consolas" FontSize="28" FontWeight="SemiBold"
+                                    <TextBlock x:Name="PinCode" AutomationProperties.HelpText="Private pairing PIN" FontFamily="Consolas" FontSize="28" FontWeight="SemiBold"
                                                HorizontalAlignment="Center" CharacterSpacing="120" />
                                     <TextBlock x:Name="PairingHint" Text="Scan with TouchDroid or enter this PIN on your phone. Keep this code private."
                                                Style="{StaticResource Detail}" TextAlignment="Center" TextWrapping="Wrap" />
@@ -179,14 +185,14 @@
                                 <StackPanel Spacing="10">
                                     <TextBlock Text="Approve pairing request" FontWeight="SemiBold" />
                                     <TextBlock x:Name="ApprovalName" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                    <TextBlock x:Name="ApprovalFingerprint" FontFamily="Consolas" FontSize="12"
+                                    <TextBlock x:Name="ApprovalFingerprint" AutomationProperties.HelpText="Requesting phone fingerprint" FontFamily="Consolas" FontSize="12"
                                                Style="{StaticResource Detail}" IsTextSelectionEnabled="True" TextWrapping="Wrap" />
                                     <TextBlock x:Name="ApprovalNote" Style="{StaticResource Detail}" TextWrapping="Wrap" />
                                     <StackPanel x:Name="ApprovalGrants" Spacing="2" />
                                     <TextBlock x:Name="ApprovalTimer" Style="{StaticResource Detail}" />
                                     <StackPanel Orientation="Horizontal" Spacing="10">
-                                        <Button x:Name="ApprovePairing" Content="Approve" Style="{StaticResource Primary}" />
-                                        <Button x:Name="DenyPairing" Content="Deny" Style="{StaticResource Pill}" />
+                                        <Button x:Name="ApprovePairing" Content="Allow" Style="{StaticResource Primary}" />
+                                        <Button x:Name="DenyPairing" Content="Reject" Style="{StaticResource Pill}" />
                                     </StackPanel>
                                 </StackPanel>
                             </Grid>
@@ -201,6 +207,7 @@
                         </StackPanel>
                         <StackPanel x:Name="Behavior" Grid.Column="1" Spacing="6">
                             <TextBlock Style="{StaticResource Heading}" Text="Receiver behavior" />
+                            <TextBlock x:Name="OverviewNetwork" Style="{StaticResource Detail}" />
                             <Grid Style="{StaticResource Tile}" ColumnDefinitions="Auto,*,Auto">
                                 <Border Width="38" Height="38" CornerRadius="19" Background="{ThemeResource TDRail}">
                                     <FontIcon Glyph="&#xE7E8;" Foreground="{ThemeResource TDAccent}" FontSize="18" />
@@ -250,13 +257,13 @@
                                     <FontIcon Glyph="&#xE8EA;" Foreground="{ThemeResource TDAccent}" FontSize="18" />
                                 </Border>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                    <TextBlock x:Name="PhoneName" Text="Pixel 9 Pro" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="PhoneName" Text="No phone selected" FontWeight="SemiBold" TextWrapping="Wrap" />
                                     <TextBlock x:Name="PhoneDetail" Text="" Style="{StaticResource Detail}" />
                                 </StackPanel>
                                 <Button Grid.Column="2" x:Name="Forget" Content="Forget device" Style="{StaticResource Pill}" />
                             </Grid>
                         <TextBlock Style="{StaticResource Heading}" Text="Permissions" />
-                        <TextBlock Style="{StaticResource Detail}" Text="Changing a permission disconnects this phone. Keyboard and pointer access can still operate clipboard commands in apps." />
+                        <TextBlock Style="{StaticResource Detail}" Text="Changing a permission disconnects this phone. Direct read sends desktop text to the phone. Direct write replaces the desktop clipboard with phone text. An empty write clears all formats, including images. Turning both off still allows authorized keyboard and pointer commands in apps." />
                         <StackPanel x:Name="Grants" Spacing="4" />
                     </StackPanel>
                     <StackPanel x:Name="InputPage" Spacing="10" Visibility="Collapsed">
@@ -266,7 +273,7 @@
                                 </Border>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                                     <TextBlock Text="Cursor smoothing" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                    <TextBlock x:Name="InputSmoothDetail" Text="Preview this preference. No pointer events are sent." Style="{StaticResource Detail}" />
+                                    <TextBlock x:Name="InputSmoothDetail" Text="Reduce jitter during pointer movement." Style="{StaticResource Detail}" />
                                 </StackPanel>
                                 <ToggleSwitch Grid.Column="2" x:Name="InputSmooth" AutomationProperties.Name="Cursor smoothing" Style="{StaticResource Switch}" />
                             </Grid>
@@ -286,7 +293,7 @@
                                 </Border>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                                     <TextBlock Text="Keyboard and shortcuts" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                    <TextBlock x:Name="KeysDetail" Text="Manage keyboard, media and shortcut access for the sample phone." Style="{StaticResource Detail}" />
+                                    <TextBlock x:Name="KeysDetail" Text="Keyboard input and named shortcuts operate desktop apps, including copy and paste." Style="{StaticResource Detail}" />
                                 </StackPanel>
                                 <Button Grid.Column="2" x:Name="Permissions" Style="{StaticResource Pill}" Content="Permissions" />
                             </Grid>
@@ -295,7 +302,7 @@
                         <TextBlock Style="{StaticResource Heading}" Text="Desktop identity" />
                         <Grid Style="{StaticResource Tile}" ColumnDefinitions="*,Auto">
                             <StackPanel Spacing="6">
-                                <TextBlock Text="Desktop ID (public key fingerprint)" FontWeight="SemiBold" />
+                                <TextBlock Text="Desktop ID (public key fingerprint)" TextWrapping="Wrap" FontWeight="SemiBold" />
                                 <TextBlock x:Name="Fingerprint" Style="{StaticResource Detail}" IsTextSelectionEnabled="True" TextWrapping="Wrap" />
                             </StackPanel>
                             <Button x:Name="Renew" Grid.Column="1" Content="Renew certificate" Style="{StaticResource Pill}" />
@@ -309,32 +316,7 @@
                             </StackPanel>
                             <Button x:Name="SwitchIP" Grid.Column="1" Style="{StaticResource Pill}" Content="Show IPv6" />
                         </Grid>
-                        <Button x:Name="RestoreSample" Content="Restore sample phone" Style="{StaticResource Pill}" />
-                        <Grid Style="{StaticResource Tile}" ColumnDefinitions="Auto,*,Auto">
-                                <Border Width="38" Height="38" CornerRadius="19" Background="{ThemeResource TDRail}">
-                                    <FontIcon Glyph="&#xE968;" Foreground="{ThemeResource TDAccent}" FontSize="18" />
-                                </Border>
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                    <TextBlock Text="Receiver mode" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                    <TextBlock x:Name="NetworkDetail" Text="Only private network adapters are eligible." Style="{StaticResource Detail}" />
-                                </StackPanel>
-                                <ComboBox x:Name="NetworkChoice" Grid.Column="2" AutomationProperties.Name="Receiver mode">
-                                    <x:String>Private networks</x:String>
-                                    <x:String>Simulate Wi-Fi</x:String>
-                                    <x:String>Simulate offline</x:String>
-                                    <x:String>Simulate port conflict</x:String>
-                                </ComboBox>
-                            </Grid>
-                        <Grid x:Name="SimulatedResponse" Style="{StaticResource Tile}" ColumnDefinitions="Auto,*,Auto">
-                                <Border Width="38" Height="38" CornerRadius="19" Background="{ThemeResource TDRail}">
-                                    <FontIcon Glyph="&#xE8EA;" Foreground="{ThemeResource TDAccent}" FontSize="18" />
-                                </Border>
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                    <TextBlock Text="Sample phone response" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                    <TextBlock x:Name="PeerDetail" Text="Stop replies to preview a timeout after eight seconds." Style="{StaticResource Detail}" />
-                                </StackPanel>
-                                <Button Grid.Column="2" x:Name="Stall" Content="Stop replies" Style="{StaticResource Pill}" />
-                            </Grid>
+                        <Button x:Name="RetryNetwork" Content="Retry network" Style="{StaticResource Pill}" Visibility="Collapsed" />
                         <Button x:Name="Quit" Content="Exit TouchDroid" Style="{StaticResource Primary}" Margin="0,10" />
                     </StackPanel>
                 </StackPanel>

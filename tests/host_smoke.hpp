@@ -41,43 +41,75 @@ namespace winrt::TouchDroid::implementation
                 return SUCCEEDED(Shell_NotifyIconGetRect(&id, &rect));
             };
             auto& host = *window.host_;
-            MainWindow::Profile::Id phone{42};
+            MainWindow::Profile::Id phone{42}, other{43};
             if (!restart) {
                 check(window.profile_ && window.profile_->ready() && window.profile_->peers().empty(),
                     "new desktop identity has no trusted phones");
                 check(window.toTray_ && !window.smoothing_ && !host.snapshot().paused &&
                     !host.snapshot().pairing_seconds, "new profile preferences");
-                check(window.profile_ && window.profile_->save(phone, {"Synthetic tablet", 17}),
-                    "save a synthetic offline record");
+                check(window.profile_ && window.profile_->save(phone, {"Synthetic tablet", 17}) &&
+                    window.profile_->save(other, {"Synthetic tablet", 3}),
+                    "save two offline records with identical labels");
                 auto preview = addressData(window.displayedAddress());
                 auto copied = co_await preview.GetView().GetTextAsync();
                 check(copied == L"192.0.2.24" && std::wstring_view(window.Subtitle().Text()).find(std::wstring_view(copied)) != std::wstring_view::npos,
                     "Copy IP data matches the displayed preview without writing the clipboard");
-                window.NetworkChoice().SelectedIndex(0);
-                for (int i = 0; i < 240 && window.link_.state == touchdroid::windows::LinkState::searching; ++i) {
-                    co_await std::chrono::milliseconds(25);
-                    co_await ui;
-                }
-                if (window.exiting_) { fclose(log); co_return; }
-                using namespace touchdroid::windows;
-                bool unavailable = window.link_.state == LinkState::no_private_network;
-                check(!window.simulation_ && window.listener_ && (unavailable ?
-                    (!window.CopyIP().IsEnabled() && window.displayedAddress().empty() &&
-                     !window.link_.port && window.link_.discovery == Publication::off) :
-                    (window.link_.state == LinkState::listening && window.CopyIP().IsEnabled() &&
-                     window.link_.port == 5480 && !window.displayedAddress().empty())),
-                    unavailable ? "public-only host stays offline without discovery or Copy IP" :
-                    "private listener uses bound address and UDP 5480");
+                window.prefer6_ = true;
+                window.render();
+                auto ipv6 = addressData(window.displayedAddress());
+                check((co_await ipv6.GetView().GetTextAsync()) == L"2001:db8::24" &&
+                    std::wstring_view(window.Subtitle().Text()).find(L"2001:db8::24") != std::wstring_view::npos,
+                    "Copy IP follows IPv6 selection without touching the system clipboard");
                 SendMessageW(handle, WM_POWERBROADCAST, PBT_APMSUSPEND, 0);
-                check(window.suspended_ && !window.listener_ && !host.snapshot().listening(),
-                    "suspend releases the live network worker");
+                check(window.suspended_ && !window.CopyIP().IsEnabled() && !host.snapshot().listening(),
+                    "suspend clears the endpoint");
                 SendMessageW(handle, WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC, 0);
-                check(!window.suspended_ && window.listener_ && host.snapshot().controller == Controller::none,
-                    "resume rechecks eligibility without a controller");
-                window.NetworkChoice().SelectedIndex(1);
-                check(window.simulation_ && !window.listener_ && host.snapshot().can_admit(),
-                    "simulation tears down live listener");
-                window.changeGrants(0);
+                check(!window.suspended_ && host.snapshot().can_admit(), "resume without a controller");
+                check(window.smoke_ && !window.listener_ && !window.clipboardWorker_, "isolated host fixture");
+                auto& session = window.session_;
+                session.state = SessionState::connected;
+                session.peer_label = "Synthetic tablet";
+                session.peer_address = "2001:db8::25";
+                constexpr wchar_t const* summaries[] = { L"Direct clipboard access is off",
+                    L"Direct clipboard read only", L"Direct clipboard write only",
+                    L"Direct clipboard read and write allowed" };
+                bool matrix = true;
+                for (unsigned i = 0; i < 4; ++i) {
+                    session.grants = 31u | (i << 5);
+                    window.render();
+                    matrix &= window.ClipboardSummary().Text() == summaries[i];
+                }
+                check(matrix && std::wstring_view(window.HeroDetail().Text()).find(L"Latency unavailable") !=
+                    std::wstring_view::npos, "effective clipboard grants and unmeasured latency");
+                session.state = SessionState::unresponsive;
+                window.render();
+                check(window.StateLabel().Text() == L"Unresponsive" && window.HeroTitle().Text() == L"Synthetic tablet",
+                    "stalled session retains identity");
+                session = {};
+                window.render();
+                check(window.HeroTitle().Text() == L"Listening for devices", "session details cleared");
+                using namespace touchdroid::windows;
+                window.pairing_.phase = PairingPhase::open;
+                window.pairing_.pin = "001234";
+                window.render();
+                check(window.PinCode().Text() == L"001 234", "pairing preserves leading zeros");
+                window.pairing_ = {};
+                window.pairing_.phase = PairingPhase::pending_approval;
+                window.pairing_.pending = PendingPeer{1, phone, "Synthetic tablet", {}, 45};
+                window.navigate(MainWindow::Page::settings);
+                check(window.ReviewRequest().Visibility() == Visibility::Visible && window.PinCode().Text().empty()
+                    && !window.QrImage().Source() && !window.approvalGrants_[5].IsChecked().Value()
+                    && !window.approvalGrants_[6].IsChecked().Value(), "request is discoverable and clipboard defaults off");
+                window.navigate(MainWindow::Page::home);
+                window.pairing_.pending = PendingPeer{2, other, "Synthetic tablet", 64u, 30};
+                window.render();
+                check(window.lastApprovalAttempt_ == 2 && window.approvalGrants_[6].IsChecked().Value() &&
+                    !window.approvalGrants_[0].IsChecked().Value(), "new attempt resets grant choices");
+                window.pairing_ = {};
+                window.render();
+                check(window.ApprovalPanel().Visibility() == Visibility::Collapsed &&
+                    window.ApprovalFingerprint().Text().empty(), "dismissal clears approval details");
+                values.Insert(L"PreviewMask", box_value(-1));
                 window.togglePause();
                 window.toggleSmooth(true);
                 window.Tray().IsOn(false);
@@ -87,24 +119,35 @@ namespace winrt::TouchDroid::implementation
                 co_return;
             }
             check(window.profile_ && window.profile_->ready() && window.peers_.count(phone) &&
-                window.peers_.at(phone).grants == 17 && window.PeerChoice().Items().Size() == 2,
+                window.peers_.at(phone).grants == 17 && window.PeerChoice().Items().Size() == 3,
                 "restart loads protected records separately from preview");
             check(!window.toTray_ && window.smoothing_ && host.snapshot().paused &&
-                host.snapshot().grants == 30, "restart restores pause tray smoothing and sample edits");
+                host.snapshot().grants == 31 && window.InputSmooth().IsOn() && window.Smooth().IsOn(),
+                "restart restores pause tray and smoothing and ignores legacy preview settings");
             window.togglePause();
             check(window.watching_ && host.snapshot().can_admit(), "WTS registered and initially unlocked");
             check(window.trayInstalled_ && iconPresent(), "Explorer has the tray icon");
             window.Content().as<FrameworkElement>().RequestedTheme(ElementTheme::Light);
             window.navigate(MainWindow::Page::devices);
+            window.PeerChoice().SelectedIndex(2);
+            window.refreshPeers(window.selectedPeer());
+            check(window.selectedPeer() == other, "duplicate label selection follows fingerprint");
             window.PeerChoice().SelectedIndex(1);
+            window.editGate_.attach(CreateEventW(nullptr, TRUE, FALSE, nullptr));
             window.changeGrants(6);
+            window.changeGrants(5);
+            window.DispatcherQueue().TryEnqueue([self = window.get_strong()] {
+                if (self->profileBusy_ && !self->Forget().IsEnabled()) SetEvent(self->editGate_.get());
+            });
             for (int i = 0; i < 200 && window.profileBusy_; ++i) {
                 co_await std::chrono::milliseconds(25);
                 co_await ui;
             }
             if (window.exiting_) { fclose(log); co_return; }
+            check(WaitForSingleObject(window.editGate_.get(), 0) == WAIT_OBJECT_0,
+                "dispatcher runs while an edit is pending and duplicate submissions are disabled");
             check(!window.profileBusy_ && window.peers_.count(phone) &&
-                window.peers_.at(phone).grants == 81 && host.snapshot().grants == 30,
+                window.peers_.at(phone).grants == 81 && window.peers_.at(other).grants == 3,
                 "offline grant edit targets selected saved pin");
             window.updateProfile(MainWindow::Change::forget);
             for (int i = 0; i < 200 && window.profileBusy_; ++i) {
@@ -112,10 +155,11 @@ namespace winrt::TouchDroid::implementation
                 co_await ui;
             }
             if (window.exiting_) { fclose(log); co_return; }
-            check(!window.profileBusy_ && !window.profileFailed_ && window.peers_.empty() &&
-                window.PeerChoice().Items().Size() == 1 && host.snapshot().paired,
-                "offline forget preserves separate simulation");
+            check(!window.profileBusy_ && !window.profileFailed_ && window.peers_.size() == 1 &&
+                window.PeerChoice().Items().Size() == 2 && window.peers_.count(other) && !window.selectedPeer(),
+                "offline forget preserves the other record");
             window.navigate(MainWindow::Page::input);
+            check(window.InputSmooth().Focus(FocusState::Programmatic), "input page accepts keyboard focus");
             window.navigate(MainWindow::Page::settings);
             window.navigate(MainWindow::Page::home);
             window.toTray_ = true;

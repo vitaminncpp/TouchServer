@@ -66,6 +66,12 @@ public:
     void deny_pairing(std::uint64_t attempt_id);
     PairingView pairing_snapshot() const;
     receiver::SessionView session_snapshot() const;
+    // Read a consistent set of values from a single publication.
+    void snapshot_into(Link&, PairingView&, receiver::SessionView&, InputHealth&) const;
+    // Signal cancellation now. Only the background owner joins the worker.
+    void request_stop(std::uint64_t code);
+    std::uint64_t request_block(Profile::Id const& pin, std::uint64_t code);
+    void wait_for_command(std::uint64_t ticket);
     // Owner thread only. Wait for input cleanup before reading final health.
     // Resume creates a fresh listener.
     InputHealth stop_and_collect(std::uint64_t code);

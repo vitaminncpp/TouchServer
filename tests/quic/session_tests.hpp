@@ -895,6 +895,39 @@ inline void test_termination_and_identity() {
 } // namespace session_test_detail
 
 struct SessionTest {
+    static void test_local_stop() {
+        using namespace session_test_detail;
+        TestIdentity host;
+        auto platform = std::make_shared<TestPlatform>();
+        std::atomic<bool> entered{}, release{};
+        // Block the network worker outside its mutex, including while the
+        // caller requests a peer edit and shutdown. No real peer is needed.
+        Listener listener(host.profile, [&] {
+            entered = true;
+            auto until = std::chrono::steady_clock::now() + 4s;
+            while (!release && std::chrono::steady_clock::now() < until)
+                std::this_thread::sleep_for(2ms);
+        }, platform);
+        auto until = std::chrono::steady_clock::now() + 3s;
+        while (!entered && std::chrono::steady_clock::now() < until)
+            std::this_thread::sleep_for(2ms);
+        probe::require(entered, "listener blocked");
+        auto start = std::chrono::steady_clock::now();
+        auto ticket = listener.request_block(Profile::Id{42}, sess::close_forbidden);
+        listener.request_stop(sess::close_paused);
+        listener.wait_for_command(ticket);
+        Link link;
+        PairingView pair;
+        receiver::SessionView peer;
+        InputHealth health;
+        listener.snapshot_into(link, pair, peer, health);
+        auto elapsed = std::chrono::steady_clock::now() - start;
+        release = true;
+        listener.stop_and_collect(sess::close_paused);
+        probe::require(ticket && elapsed < 1s && !peer.occupied() && !platform->announced,
+                       "local cancellation is independent of a stalled worker");
+    }
+
     static void test_input_lifecycle(std::string_view test) {
         using namespace session_test_detail;
         TestIdentity host;
@@ -1054,7 +1087,8 @@ struct SessionTest {
 
     static void run(std::string_view test) {
         using namespace session_test_detail;
-        if (test == "session-ok") { test_admission_ok(false); test_admission_ok(true); }
+        if (test == "session-local-stop") test_local_stop();
+        else if (test == "session-ok") { test_admission_ok(false); test_admission_ok(true); }
         else if (test == "session-matrix") test_matrix();
         else if (test == "session-race") test_race();
         else if (test == "session-framing") test_framing();

@@ -1,4 +1,6 @@
-#include <touchdroid/host.hpp>
+#include <touchdroid/desktop_state.hpp>
+#include <map>
+#include <string>
 #include <future>
 #include <stdexcept>
 
@@ -7,7 +9,53 @@ using namespace std::chrono_literals;
 
 #define CHECK(condition) do { if (!(condition)) throw std::runtime_error(#condition); } while (false)
 
-int main() {
+void desktop_tests() {
+    DesktopState desktop;
+    SessionView peer;
+    auto status = [&] { return std::wstring(receiver_status(desktop.snapshot(), peer)); };
+    CHECK(status() == L"Unavailable");
+    desktop.apply(Command::profile_ready);
+    CHECK(status() == L"Locked");
+    desktop.apply(Command::unlock);
+    desktop.apply(Command::bind_error);
+    CHECK(status() == L"Error");
+    desktop.apply(Command::online);
+    CHECK(status() == L"Listening");
+    peer.state = SessionState::connected;
+    CHECK(status() == L"Connected" && !peer.rtt_ms);
+    peer.state = SessionState::unresponsive;
+    CHECK(status() == L"Unresponsive");
+    desktop.apply(Command::pause);
+    CHECK(status() == L"Paused");
+    desktop.apply(Command::offline);
+    desktop.apply(Command::resume);
+    CHECK(status() == L"Unavailable");
+    ListenerGeneration listener;
+    auto old = listener.advance();
+    auto fresh = listener.advance();
+    CHECK(!listener.current(old) && listener.current(fresh));
+    using Id = touchdroid::protocol::DeviceId;
+    Id first{1}, second{2};
+    std::map<Id, std::string> records{{second, "Phone"}};
+    CHECK(selected_index(records, second) == 1);
+    records[first] = "Phone";
+    CHECK(selected_index(records, second) == 2);
+    records.erase(second);
+    CHECK(selected_index(records, second) == 0);
+    auto initial = DesktopPreferences::load([](auto, bool fallback) { return fallback; });
+    CHECK(initial.tray && !initial.paused && !initial.smoothing);
+    auto saved = DesktopPreferences::load([](std::wstring key, bool) {
+        CHECK(key == L"Paused" || key == L"CloseToTray" || key == L"CursorSmoothing");
+        return key != L"CloseToTray";
+    });
+    CHECK(!saved.tray && saved.paused && saved.smoothing);
+}
+
+int main(int argc, char** argv) {
+    if (argc == 2 && std::string(argv[1]) == "desktop") {
+        desktop_tests();
+        return 0;
+    }
     Preview model;
     auto now = Preview::Time{};
     auto send = [&](Command command) { model.apply(command, now); };

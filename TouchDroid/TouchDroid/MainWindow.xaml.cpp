@@ -9,6 +9,8 @@
 #include <wtsapi32.h>
 #include <microsoft.ui.xaml.window.h>
 #include <winrt/Microsoft.UI.Windowing.h>
+#include <winrt/Microsoft.UI.Xaml.Automation.h>
+#include <winrt/Microsoft.UI.Xaml.Automation.Peers.h>
 #include <winrt/Windows.ApplicationModel.DataTransfer.h>
 #include <winrt/Windows.Storage.h>
 #include <winrt/Windows.Graphics.h>
@@ -82,29 +84,22 @@ namespace winrt::TouchDroid::implementation
     {
         check_hresult(get_strong().as<::IWindowNative>()->get_WindowHandle(&hwnd_));
         auto queue = DispatcherQueue();
-        host_ = std::make_unique<Host>([weak = get_weak(), queue] {
-            queue.TryEnqueue([weak] {
-                if (auto self = weak.get(); self && !self->exiting_) self->render();
-            });
-        });
+        host_ = std::make_unique<DesktopState>();
+        host_->apply(Command::offline);
         try {
             auto values = Windows::Storage::ApplicationData::Current().LocalSettings().Values();
             auto read = [&](wchar_t const* key, bool fallback) {
                 return values.HasKey(key) ? unbox_value<bool>(values.Lookup(key)) : fallback;
             };
-            toTray_ = read(L"CloseToTray", true);
-            smoothing_ = read(L"CursorSmoothing", false);
-            if (read(L"Paused", false)) host_->apply(Command::pause);
-            if (values.HasKey(L"PreviewMask")) {
-                auto mask = unbox_value<int>(values.Lookup(L"PreviewMask"));
-                if (mask < 0 || mask > 127) host_->apply(Command::forget);
-                else host_->grants(static_cast<unsigned>(mask));
-            }
+            auto preferences = DesktopPreferences::load(read);
+            toTray_ = preferences.tray;
+            smoothing_ = preferences.smoothing;
+            if (preferences.paused) host_->apply(Command::pause);
             auto family = Windows::ApplicationModel::Package::Current().Id().FamilyName();
             keyName_ = L"TouchDroid.v1." + std::wstring(family.c_str());
 #ifdef TD_HOST_SMOKE
             if (Windows::ApplicationModel::Package::Current().Id().Name() == L"TouchDroid.Phase04.Preview228") {
-                simulation_ = true;
+                smoke_ = true;
                 if (!values.HasKey(L"TestAlias")) {
                     guid unique{};
                     check_hresult(CoCreateGuid(reinterpret_cast<GUID*>(&unique)));
@@ -192,11 +187,12 @@ namespace winrt::TouchDroid::implementation
 
     void MainWindow::installTray()
     {
+        announcedState_.clear();
         auto data = trayData(hwnd_);
         data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
         data.hIcon = icon_ ? icon_ : LoadIconW(nullptr, IDI_APPLICATION);
         data.uCallbackMessage = trayMessage;
-        wcscpy_s(data.szTip, L"TouchDroid | Simulation");
+        wcscpy_s(data.szTip, L"TouchDroid");
         trayInstalled_ = Shell_NotifyIconW(NIM_ADD, &data) || Shell_NotifyIconW(NIM_MODIFY, &data);
         if (trayInstalled_) {
             data.uVersion = NOTIFYICON_VERSION_4;
@@ -246,6 +242,10 @@ namespace winrt::TouchDroid::implementation
             }
             if (message == WM_CLOSE && self.toTray_ && self.trayInstalled_) {
                 self.AppWindow().Hide();
+                return 0;
+            }
+            if (message == WM_CLOSE) {
+                self.quit();
                 return 0;
             }
             if (message == WM_POWERBROADCAST) {
@@ -313,8 +313,27 @@ namespace winrt::TouchDroid::implementation
 
     void MainWindow::quit()
     {
+        if (exiting_) return;
+        closeWhenReady_ = true;
         shutdown();
-        Close();
+        AppWindow().Hide();
+        completeExit();
+    }
+
+    void MainWindow::completeExit()
+    {
+        if (closeWhenReady_ && !retiring_ && !profileBusy_ && !pairingBusy_) {
+            closeWhenReady_ = false;
+            Close();
+        }
+    }
+
+    void MainWindow::announce(hstring const& message)
+    {
+        using namespace Microsoft::UI::Xaml::Automation::Peers;
+        auto peer = FrameworkElementAutomationPeer::CreatePeerForElement(HomeNav());
+        if (peer) peer.RaiseNotificationEvent(AutomationNotificationKind::Other,
+            AutomationNotificationProcessing::MostRecent, message, L"TouchDroidStatus");
     }
 
     void MainWindow::bindActions()
@@ -335,39 +354,41 @@ namespace winrt::TouchDroid::implementation
         };
         click(HomeNav(), [](auto& w) { w.navigate(Page::home); });
         click(DevicesNav(), [](auto& w) { w.navigate(Page::devices); });
-        click(Manage(), [](auto& w) { w.navigate(Page::devices); });
+        click(Manage(), [](auto& w) {
+            if (w.session_.occupied()) w.refreshPeers(w.session_.peer_id);
+            w.navigate(Page::devices);
+        });
+        click(ReviewRequest(), [](auto& w) {
+            w.navigate(Page::home);
+            if (w.pairing_.pending) {
+                w.DenyPairing().Focus(FocusState::Programmatic);
+                w.ApprovalPanel().StartBringIntoView();
+            }
+        });
+        click(RetryProfile(), [](auto& w) {
+            if (!w.profileBusy_) w.updateProfile(Change::open);
+        });
         click(Permissions(), [](auto& w) { w.navigate(Page::devices); });
         click(InputNav(), [](auto& w) { w.navigate(Page::input); });
         click(SettingsNav(), [](auto& w) { w.navigate(Page::settings); });
         click(CopyIP(), [](auto& w) { w.copyAddress(); });
         click(Pause(), [](auto& w) { w.togglePause(); });
         click(SessionAction(), [](auto& w) {
-            if (!w.simulation_ && w.session_.occupied()) {
-                if (w.listener_) w.listener_->disconnect_session(session::close_normal);
-                w.render();
-                return;
-            }
-            auto s = w.host_->snapshot();
-            if (s.controller != Controller::none) w.apply(Command::disconnect);
-            else if (w.simulation_ && s.can_admit()) w.apply(Command::connect_sample);
-            else w.navigate(Page::settings);
+            if (w.session_.occupied() && w.listener_) {
+                if (!w.disconnecting_) {
+                    w.disconnecting_ = w.session_.generation;
+                    w.listener_->disconnect_session(session::close_normal);
+                    w.render();
+                }
+            } else w.navigate(Page::settings);
         });
-        click(Pair(), [](auto& w) {
-            if (!w.simulation_) w.toggleLivePairing();
-            else w.apply(w.host_->snapshot().pairing_seconds ? Command::close_pairing : Command::open_pairing);
-        });
+        click(Pair(), [](auto& w) { w.toggleLivePairing(); });
         click(Forget(), [](auto& w) {
-            if (w.PeerChoice().SelectedIndex() > 0) w.updateProfile(Change::forget);
-            else if (w.simulation_) w.apply(Command::forget);
+            if (w.selectedPeer()) w.updateProfile(Change::forget);
         });
-        click(RestoreSample(), [](auto& w) { w.apply(Command::restore_sample); });
         click(Renew(), [](auto& w) { w.updateProfile(Change::renew); });
         PeerChoice().SelectionChanged([weak](auto&&, auto&&) {
             if (auto self = weak.get(); self && !self->rendering_) self->render();
-        });
-        click(Stall(), [](auto& w) {
-            w.apply(Command::stall_sample);
-            w.navigate(Page::home);
         });
         click(Quit(), [](auto& w) { w.quit(); });
 
@@ -400,12 +421,10 @@ namespace winrt::TouchDroid::implementation
 
     void MainWindow::apply(Command command)
     {
-        checkIdentity();
         host_->apply(command);
+        if (command == Command::pause || command == Command::lock) retireListener(true);
         if (command == Command::pause || command == Command::resume)
             saveSetting(L"Paused", command == Command::pause);
-        if (command == Command::forget || command == Command::restore_sample)
-            rememberSample();
         render();
     }
 
@@ -457,7 +476,7 @@ namespace winrt::TouchDroid::implementation
     void MainWindow::copyAddress()
     {
         auto address = displayedAddress();
-        if (address.empty()) return;
+        if (smoke_ || address.empty()) return;
         using namespace Windows::ApplicationModel::DataTransfer;
         try {
             Clipboard::SetContent(addressData(address));
@@ -496,14 +515,9 @@ namespace winrt::TouchDroid::implementation
         rendering_ = true;
         syncNetwork();
         const auto s = host_->snapshot();
-        bool liveActive = !simulation_ && session_.occupied();
-        bool liveStalled = !simulation_ && session_.state == SessionState::unresponsive;
-        bool active = simulation_ ? (s.controller != Controller::none) : liveActive;
-        bool stalled = simulation_ ? (s.controller == Controller::unresponsive) : liveStalled;
-        auto state = !s.profile_ready ? L"Unavailable" : s.locked ? L"Locked" : s.paused ? L"Paused" :
-            s.network == Network::unavailable ? L"Unavailable" :
-            s.network == Network::failed ? L"Error" :
-            stalled ? L"Unresponsive" : active ? L"Connected" : L"Listening";
+        bool active = s.listening() && session_.occupied();
+        bool stalled = active && session_.input_suspended();
+        auto state = receiver_status(s, session_);
         auto reason = networkReason();
         MachineStatus().Text(s.listening() ? hstring(state) + L"  \u00b7  " + displayedAddress() : hstring(state));
         switch (page_) {
@@ -513,11 +527,11 @@ namespace winrt::TouchDroid::implementation
             break;
         case Page::devices:
             PageName().Text(L"Paired devices");
-            Subtitle().Text(peers_.empty() ? L"No trusted devices. The sample is separate." : L"Select a device to edit its permissions.");
+            Subtitle().Text(peers_.empty() ? L"No trusted devices. Pair a phone from Overview." : L"Select a device to edit its permissions.");
             break;
         case Page::input:
             PageName().Text(L"Input & gestures");
-            Subtitle().Text(L"Preview how your phone controls this PC.");
+            Subtitle().Text(L"Choose how paired phones control this PC.");
             break;
         case Page::settings:
             PageName().Text(L"Settings");
@@ -529,67 +543,59 @@ namespace winrt::TouchDroid::implementation
         PauseText().Text(s.paused ? L"Resume server" : L"Pause server");
         PauseIcon().Glyph(s.paused ? L"\uE768" : L"\uE769");
         StateLabel().Text(active && !stalled ? L"Connected client" : state);
-        if (liveActive) {
+        Automation::AutomationProperties::SetName(Pause(), PauseText().Text());
+        if (active) {
             HeroTitle().Text(to_hstring(session_.peer_label));
             hstring latency = session_.rtt_ms.has_value()
                 ? to_hstring(*session_.rtt_ms) + L" ms"
                 : hstring(L"Latency unavailable");
             hstring detail = to_hstring(session_.peer_address) + L"  \u00b7  " + latency;
-            if (liveStalled) detail = L"No replies. Input suspended.  \u00b7  " + detail;
+            if (stalled) detail = L"No replies. Input suspended.  \u00b7  " + detail;
             HeroDetail().Text(detail);
         } else {
-            HeroTitle().Text(active ? L"Pixel 9 Pro" : s.listening() ? (simulation_ ? L"Ready to connect" : L"Listening for devices") :
-                !s.profile_ready ? L"Desktop identity" : s.locked ? L"Session unavailable" : s.paused ? L"Server paused" : L"Server offline");
-            HeroDetail().Text(stalled ? L"No replies. Input suspended." :
-                active ? L"192.0.2.42  \u00b7  Latency unavailable" :
-                !simulation_ && s.listening() ? L"Ready for a paired phone on this network." :
-                s.can_admit() ? L"Try the sample phone without sending input." :
-                s.listening() ? L"Sample forgotten. Restore it in Settings." : reason);
+            HeroTitle().Text(s.listening() ? L"Listening for devices" :
+                !s.profile_ready ? L"Desktop identity" : s.locked ? L"Session unavailable" :
+                s.paused ? L"Server paused" : L"Server offline");
+            HeroDetail().Text(s.listening() ? L"Ready for a paired phone on this network." : reason);
         }
-        SessionAction().Content(box_value(active ? L"Disconnect" :
-            simulation_ && s.can_admit() ? L"Connect sample" : L"Settings"));
-        Pair().IsEnabled(s.listening());
-        Pair().Content(box_value(s.pairing_seconds ? L"Close" : L"Open"));
-        if (s.pairing_seconds) {
-            wchar_t countdown[40]{};
-            swprintf_s(countdown, L"Preview only  \u00b7  %d:%02d left", s.pairing_seconds / 60, s.pairing_seconds % 60);
-            PairDetail().Text(countdown);
+        SessionAction().Content(box_value(active ? (disconnecting_ ? L"Disconnecting" : L"Disconnect") : L"Settings"));
+        SessionAction().IsEnabled(!active || !disconnecting_);
+        if (active) {
+            std::wstring allowed;
+            for (unsigned i = 0; i < grants_.size(); ++i) {
+                if (!(session_.grants & (1u << i))) continue;
+                if (!allowed.empty()) allowed += L", ";
+                allowed += unbox_value<hstring>(grants_[i].Content()).c_str();
+            }
+            GrantSummary().Text(allowed.empty() ? hstring(L"No permissions") : hstring(allowed));
+            ClipboardSummary().Text((session_.grants & 96) == 96 ? L"Direct clipboard read and write allowed" :
+                (session_.grants & 32) ? L"Direct clipboard read only" :
+                (session_.grants & 64) ? L"Direct clipboard write only" :
+                L"Direct clipboard access is off");
         } else {
-            PairDetail().Text(s.listening() ? L"Closed" : L"Unavailable");
+            GrantSummary().Text(peers_.empty() ? hstring(L"No trusted devices") :
+                to_hstring(peers_.size()) + L" trusted device(s)");
+            ClipboardSummary().Text(L"Review permissions for each saved phone.");
         }
-
-        unsigned count = 0;
-        for (unsigned i = 0; i < grants_.size(); ++i) {
-            bool allowed = (s.grants & (1u << i)) != 0;
-            if (allowed) ++count;
-        }
-        GrantSummary().Text(s.paired ? L"Pixel 9 Pro  \u00b7  " + to_hstring(count) + L" of 7 allowed" :
-            hstring(L"No paired phones"));
-        ClipboardSummary().Text(!s.paired ? L"Restore the sample in Settings." :
-            (s.grants & 96) == 96 ? L"Clipboard read and write allowed" :
-            (s.grants & 32) ? L"Clipboard read only" : (s.grants & 64) ? L"Clipboard write only" :
-            L"Direct clipboard access is off");
-        if (!simulation_) {
-            if (liveActive) {
-                unsigned eff = 0;
-                for (unsigned i = 0; i < 7; ++i) if (session_.grants & (1u << i)) ++eff;
-                GrantSummary().Text(eff == 0
-                    ? to_hstring(session_.peer_label) + L"  \u00b7  No permissions"
-                    : to_hstring(session_.peer_label) + L"  \u00b7  " + to_hstring(eff) + L" of 7 allowed");
-                ClipboardSummary().Text((session_.grants & 96) == 96 ? L"Clipboard read and write allowed" :
-                    (session_.grants & 32) ? L"Clipboard read only" :
-                    (session_.grants & 64) ? L"Clipboard write only" :
-                    L"Direct clipboard access is off");
-            } else {
-                GrantSummary().Text(peers_.empty() ? hstring(L"No trusted devices") :
-                    to_hstring(peers_.size()) + L" trusted device(s)");
-                ClipboardSummary().Text(L"Review permissions for each saved phone.");
+        Manage().IsEnabled(!peers_.empty());
+        Permissions().IsEnabled(!peers_.empty());
+        renderProfile(s);
+        if (announcedState_ != state) {
+            announcedState_ = state;
+            announce(state);
+            if (trayInstalled_) {
+                auto data = trayData(hwnd_);
+                data.uFlags = NIF_TIP | NIF_SHOWTIP;
+                swprintf_s(data.szTip, L"TouchDroid | %s", state);
+                Shell_NotifyIconW(NIM_MODIFY, &data);
             }
         }
-        Manage().IsEnabled((simulation_ && s.paired) || !peers_.empty());
-        renderProfile(s);
+        auto error = ProfileNotice().IsOpen() ? ProfileNotice().Message() : hstring{};
+        if (announcedError_ != error) {
+            announcedError_ = error;
+            if (!error.empty()) announce(error);
+        }
         renderNetwork();
-        Stall().IsEnabled(simulation_ && active && !stalled);
         auto startup = startup_view(startupState_);
         Startup().IsEnabled(!startupBusy_ && startup.editable);
         Startup().IsOn(startup.enabled);

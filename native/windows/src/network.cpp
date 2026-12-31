@@ -447,6 +447,8 @@ struct Listener::Worker {
             failed.state = LinkState::failed;
             publish(failed, PairingView{}, true, receiver::SessionView{}, true);
         }
+        // Also release waiters if initialization failed before monitor().
+        request_stop(receiver::session::close_failure);
         if (sockets) WSACleanup();
         if (SUCCEEDED(hr)) CoUninitialize();
     }
@@ -783,6 +785,12 @@ struct Listener::Worker {
                 publish(status, pv, pv_changed, sv, sv_changed);
             } catch (...) {
                 clear();
+                {
+                    std::lock_guard lock(mutex);
+                    last_open_ok = last_approve_ok = false;
+                    handled_seq = (std::max)(handled_seq, batch_seq);
+                    wake.notify_all();
+                }
                 status.state = LinkState::failed;
                 publish(status, window.view(time), true, receiver::SessionView{}, true);
                 probe = time + seconds(2);
@@ -801,6 +809,17 @@ Listener::Listener(std::shared_ptr<Profile> profile, std::function<void()> callb
     : worker_(std::make_unique<Worker>(std::move(profile), std::move(callback),
                                        std::move(platform), std::move(config))) {}
 Listener::~Listener() = default;
+void Listener::snapshot_into(Link& link, PairingView& pairing,
+                             receiver::SessionView& session, InputHealth& health) const {
+    std::lock_guard lock(worker_->mutex);
+    link = worker_->current;
+    pairing = worker_->current_pairing;
+    session = worker_->current_session;
+    health = worker_->current_input_health;
+}
+void Listener::request_stop(std::uint64_t code) {
+    worker_->request_stop(code);
+}
 InputHealth Listener::stop_and_collect(std::uint64_t code) {
     worker_->request_stop(code);
     // Do not hold the listener mutex. The input worker publishes release
@@ -828,13 +847,20 @@ void Listener::disconnect_session(std::uint64_t code) {
     worker_->req_disconnect = code;
     worker_->wake.notify_all();
 }
-void Listener::block_peer(Profile::Id const& pin, std::uint64_t code) {
-    std::unique_lock lock(worker_->mutex);
-    if (worker_->stop) return;
-    auto target = ++worker_->command_seq;
+std::uint64_t Listener::request_block(Profile::Id const& pin, std::uint64_t code) {
+    std::lock_guard lock(worker_->mutex);
+    if (worker_->stop) return 0;
+    auto ticket = ++worker_->command_seq;
     worker_->req_peer_cmds.push_back({Worker::PeerCommand::Kind::block, pin, 0, code});
     worker_->wake.notify_all();
-    worker_->wake.wait(lock, [&] { return worker_->stop || worker_->handled_seq >= target; });
+    return ticket;
+}
+void Listener::wait_for_command(std::uint64_t ticket) {
+    std::unique_lock lock(worker_->mutex);
+    worker_->wake.wait(lock, [&] { return worker_->stop || worker_->handled_seq >= ticket; });
+}
+void Listener::block_peer(Profile::Id const& pin, std::uint64_t code) {
+    wait_for_command(request_block(pin, code));
 }
 void Listener::notify_peer_updated(Profile::Id const& pin, unsigned grants) {
     std::lock_guard lock(worker_->mutex);
@@ -905,6 +931,8 @@ InputHealth Listener::input_health() const {
 void Listener::refresh() {
     std::lock_guard lock(worker_->mutex);
     worker_->current = {};
+    worker_->current_pairing = {};
+    worker_->current_session = {};
     worker_->recheck = true;
     worker_->wake.notify_one();
 }

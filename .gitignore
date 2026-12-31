@@ -420,3 +420,5 @@ linux/mouseCommands.py
 *.pem
 *.cer
 *.pvk
+
+.idea

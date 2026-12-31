@@ -40,7 +40,7 @@
                     <SolidColorBrush x:Key="TDInk" Color="{ThemeResource SystemColorWindowTextColor}" />
                     <SolidColorBrush x:Key="TDMuted" Color="{ThemeResource SystemColorWindowTextColor}" />
                     <SolidColorBrush x:Key="TDAccent" Color="{ThemeResource SystemColorHighlightColor}" />
-                    <SolidColorBrush x:Key="TDOnAccent" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="TDOnAccent" Color="{ThemeResource SystemColorHighlightTextColor}" />
                     <SolidColorBrush x:Key="TDMint" Color="{ThemeResource SystemColorWindowColor}" />
                     <SolidColorBrush x:Key="TDDeep" Color="{ThemeResource SystemColorWindowTextColor}" />
                     <SolidColorBrush x:Key="TDSoft" Color="{ThemeResource SystemColorWindowColor}" />

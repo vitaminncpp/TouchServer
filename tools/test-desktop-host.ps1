@@ -58,7 +58,7 @@ try {
         if ($running) { throw 'The preview did not exit. Check that TouchDroidHostSmoke was enabled.' }
         $lines = @(Get-Content -LiteralPath $log)
         $lines | Tee-Object -Append -FilePath (Join-Path $layout 'result.txt')
-        $expected = if ($report -eq 'first-run.txt') { 9 } else { 19 }
+        $expected = if ($report -eq 'first-run.txt') { 16 } else { 22 }
         if ($lines.Count -ne $expected -or ($lines -notmatch '^PASS ')) { throw 'Host smoke checks failed.' }
     }
     Write-Output 'PASS no remaining test process'
