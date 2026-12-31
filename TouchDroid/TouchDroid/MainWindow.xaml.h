@@ -47,6 +47,7 @@ namespace winrt::TouchDroid::implementation
         hstring networkReason() const;
         hstring displayedAddress() const;
         void stopNetwork();
+        std::shared_ptr<touchdroid::receiver::ClipboardWorker> clipboardWorker_;
         std::unique_ptr<touchdroid::windows::Listener> listener_;
         touchdroid::windows::Link link_;
         touchdroid::windows::PairingView pairing_;

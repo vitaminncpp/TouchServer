@@ -9,6 +9,22 @@
 namespace touchdroid::protocol {
 namespace {
 using View = std::string_view;
+
+// Stream 4 can hold up to a MiB of plaintext. clear() alone leaves the
+// previous contents in a reusable string allocation.
+void erase_text(std::string& text) noexcept {
+    volatile char* p = text.data();
+    for (std::size_t i = 0; i < text.size(); ++i) p[i] = 0;
+}
+
+struct EnvelopeCleanup {
+    v1::Envelope& envelope;
+    Channel channel;
+    ~EnvelopeCleanup() {
+        if (channel == Channel::clipboard && envelope.has_body())
+            erase_text(*envelope.mutable_body());
+    }
+};
 constexpr std::uint32_t at(Stage stage) { return 1u << static_cast<unsigned>(stage); }
 constexpr auto control_stages = at(Stage::hello) | at(Stage::ready) | at(Stage::active);
 constexpr Rule rules[] = {
@@ -230,6 +246,7 @@ Event close_event(CloseCode reason = CloseCode::malformed) {
 Event decode(View bytes, Channel channel, Context context) {
     if (bytes.size() > envelope_limit(channel) || !scan(bytes, "ub")) return close_event();
     v1::Envelope envelope;
+    EnvelopeCleanup cleanup{envelope, channel};
     if (!envelope.ParseFromArray(bytes.data(), static_cast<int>(bytes.size())))
         return close_event();
     const auto* rule = lookup(envelope.kind());
@@ -245,7 +262,11 @@ Event decode(View bytes, Channel channel, Context context) {
 #undef TD_KIND
     }
     if (!compatible(message)) return close_event(CloseCode::incompatible);
-    if (!valid(message, context)) return close_event();
+    if (!valid(message, context)) {
+        if (auto w = std::get_if<v1::Write>(&message)) erase_text(*w->mutable_text());
+        if (auto r = std::get_if<v1::Result>(&message)) erase_text(*r->mutable_text());
+        return close_event();
+    }
     return {Status::delivered, std::nullopt, std::move(message)};
 }
 } // namespace
@@ -283,6 +304,7 @@ std::optional<Packet> encode(const Message& message, Context context) {
         return std::nullopt;
     const auto limit = envelope_limit(rule->channel);
     v1::Envelope envelope;
+    EnvelopeCleanup cleanup{envelope, rule->channel};
     envelope.set_kind(static_cast<std::uint32_t>(rule->kind));
     auto body = envelope.mutable_body();
     bool serialized = std::visit([&](const auto& m) {
@@ -316,8 +338,13 @@ StreamReader::StreamReader(std::uint64_t stream_id) {
     }
 }
 
+StreamReader::~StreamReader() {
+    if (channel_ == Channel::clipboard) erase_text(buffer_);
+}
+
 Event StreamReader::fail(CloseCode reason) {
     if (!failure_) failure_ = reason;
+    if (channel_ == Channel::clipboard) erase_text(buffer_);
     buffer_.clear();
     return close_event(*failure_);
 }
@@ -353,6 +380,7 @@ Event StreamReader::consume(View& input, Context context) {
 
     auto result = decode(buffer_, *channel_, context);
     if (result.reason) return fail(*result.reason);
+    if (*channel_ == Channel::clipboard) erase_text(buffer_);
     buffer_.clear();
     prefix_used_ = expected_ = 0;
     return result;

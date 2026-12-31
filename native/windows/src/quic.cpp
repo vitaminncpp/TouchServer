@@ -34,6 +34,8 @@ namespace sess = touchdroid::receiver::session;
 using Time = ngtcp2_tstamp;
 
 constexpr std::size_t max_control_tx_queue = 32768; // 8 max stream 0 frames
+constexpr auto clipboard_features = sess::feature_clip_read | sess::feature_clip_write;
+constexpr std::uint64_t clipboard_window = 256 * 1024;
 
 Time now_ns() { return duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count(); }
 
@@ -173,6 +175,8 @@ struct Peer {
     ngtcp2_crypto_conn_ref ref{};
     ngtcp2_path path{};
     bssl::UniquePtr<SSL> tls;
+    // Declared before conn so outstanding stream data outlives ngtcp2_conn_del.
+    receiver::ClipboardTx clip_tx;
     std::unique_ptr<ngtcp2_conn, decltype(&ngtcp2_conn_del)> conn{nullptr, ngtcp2_conn_del};
     Time created{now_ns()};
     bool handshake_done{};
@@ -210,6 +214,11 @@ struct Peer {
     bool session_cleaned{};
     std::unique_ptr<proto::StreamReader> input_reader;
     std::unique_ptr<proto::StreamReader> clip_reader;
+    std::shared_ptr<receiver::ClipboardWorker> clipboard;
+    std::optional<proto::PendingClipboard> clip_pending;
+    std::unique_ptr<receiver::ClipboardJob> clip_job;
+    std::uint64_t last_clip_id{};
+    Quic::Time clip_deadline{};
     std::unique_ptr<receiver::InputSink> input_sink;
     std::unique_ptr<receiver::InputWorker> input_worker;
 
@@ -331,6 +340,10 @@ struct Peer {
         session_gen = 0;
 
         if (gen != 0) {
+            if (clipboard) clipboard->cancel(gen);
+            clip_job.reset();
+            clip_pending.reset();
+            clip_tx.discard_unsent();
             if (input_worker) input_worker->cancel(code);
             // tick() has already invalidated an expired owner. Consume its generation
             // once, just like the synchronous invalidation on every other close path.
@@ -381,6 +394,7 @@ struct Peer {
         }
         if (session_features & clip_mask) {
             ngtcp2_conn_extend_max_streams_bidi(conn.get(), 1);
+            ngtcp2_conn_extend_max_offset(conn.get(), clipboard_window);
         }
     }
 
@@ -699,30 +713,108 @@ struct Peer {
         if (recovered && hooks.session_changed) hooks.session_changed();
     }
 
-    void handle_clipboard_message(proto::Message const& msg) {
-        if (stage != proto::Stage::active || !session_committed) {
+    void handle_clipboard_message(proto::Message& msg) {
+        auto read = std::get_if<proto::v1::Read>(&msg);
+        auto write = std::get_if<proto::v1::Write>(&msg);
+        auto id = read ? read->request() : write ? write->request() : 0;
+        if (clip_pending || !id || id != last_clip_id + 1) {
             terminate_session(sess::close_malformed);
             return;
         }
-        bool recovered = sessions.record_inbound(received_at, session_gen);
-        auto record = profile.find(peer_id);
-        if (!record) {
-            terminate_session(sess::close_revoked);
+        last_clip_id = id;
+        if (sessions.record_inbound(received_at, session_gen) && hooks.session_changed)
+            hooks.session_changed();
+        auto required = read ? sess::feature_clip_read : sess::feature_clip_write;
+        if (!hooks.clipboard_backend_factory) {
+            auto record = profile.find(peer_id);
+            if (!record) terminate_session(sess::close_revoked);
+            else if (!sessions.authorize(session_gen, required, record->grants))
+                terminate_session(sess::close_forbidden);
+            else if (hooks.on_simulated_input) hooks.on_simulated_input(session_gen, peer_id, required);
             return;
         }
-        std::uint32_t required = 0;
-        if (std::holds_alternative<proto::v1::Read>(msg)) required = sess::feature_clip_read;
-        else if (std::holds_alternative<proto::v1::Write>(msg)) required = sess::feature_clip_write;
-        else {
-            terminate_session(sess::close_malformed);
+        clip_pending = proto::PendingClipboard{id, read != nullptr};
+        clip_deadline = received_at + receiver::clipboard_timeout;
+        clip_job = std::make_unique<receiver::ClipboardJob>();
+        clip_job->generation = session_gen;
+        clip_job->request = id;
+        clip_job->read = read != nullptr;
+        clip_job->deadline = clip_deadline;
+        clip_job->now = hooks.now;
+        clip_job->factory = hooks.clipboard_backend_factory;
+        if (write) clip_job->text.swap(*write->mutable_text());
+        // cancel() fences these short policy queries. Never capture a Peer.
+        clip_job->authorized = [store = &profile, pin = peer_id, features = session_features,
+                grants = session_grants, required, local = hooks.input_cancelled,
+                eligible = hooks.can_admit] {
+            if ((local && local(pin)) || (eligible && !eligible()) || !(grants & required))
+                return false;
+            auto record = store->find(pin);
+            return store->ready() && record && (record->grants & features) == grants;
+        };
+    }
+
+    void queue_clip_result(receiver::ClipboardStatus status, std::string* text = nullptr) {
+        proto::Message message{proto::v1::Result{}};
+        auto& reply = std::get<proto::v1::Result>(message);
+        reply.set_request(clip_pending->request);
+        reply.set_status(static_cast<std::uint32_t>(status));
+        reply.set_text("");
+        if (text && clip_pending->read && status == receiver::ClipboardStatus::success)
+            reply.mutable_text()->swap(*text);
+        auto packet = proto::encode(message, {proto::Party::desktop, proto::Stage::active, clip_pending});
+        receiver::wipe_clipboard(*reply.mutable_text());
+        if (!packet || !clip_tx.push(std::move(packet->bytes)))
+            terminate_session(sess::close_failure);
+    }
+
+    bool check_clipboard() {
+        if (clip_pending && clock_now() >= clip_deadline) terminate_session(sess::close_timeout);
+        if (!pending_close && hooks.input_cancelled) {
+            if (auto code = hooks.input_cancelled(peer_id)) terminate_session(*code);
+        }
+        // A reply may span many packets, including retransmissions after the
+        // request has completed. Recheck the live policy before each send.
+        if (!pending_close && !clip_tx.empty()) {
+            auto record = profile.find(peer_id);
+            if (!record) terminate_session(sess::close_revoked);
+            else if (!sessions.authorize_control(session_gen) ||
+                     (record->grants & session_features) != session_grants)
+                terminate_session(sess::close_forbidden);
+            else if (hooks.can_admit && !hooks.can_admit())
+                terminate_session(hooks.ineligible_code ? hooks.ineligible_code() : sess::close_paused);
+        }
+        return !pending_close;
+    }
+
+    void pump_clipboard() {
+        using Status = receiver::ClipboardStatus;
+        if (!check_clipboard() || !clip_tx.pending().empty() || !clip_tx.has_capacity()) return;
+        auto required = clip_pending->read ? sess::feature_clip_read : sess::feature_clip_write;
+        if (!(session_grants & required)) {
+            clip_job.reset();
+            queue_clip_result(Status::denied);
             return;
         }
-        if (!sessions.authorize(session_gen, required, record->grants)) {
-            terminate_session(sess::close_forbidden);
+        if (!clipboard) {
+            terminate_session(sess::close_failure);
             return;
         }
-        if (hooks.on_simulated_input) hooks.on_simulated_input(session_gen, peer_id, required);
-        if (recovered && hooks.session_changed) hooks.session_changed();
+        if (clip_job) {
+            if (!clipboard->submit(std::move(clip_job))) queue_clip_result(Status::unavailable);
+        } else if (auto done = clipboard->take(session_gen)) {
+            if (done->request == clip_pending->request && check_clipboard())
+                queue_clip_result(done->result.status, &done->result.text);
+        }
+    }
+
+    static int on_stream_open(ngtcp2_conn* c, int64_t id, void* user_data) {
+        auto& peer = *static_cast<Peer*>(user_data);
+        if (id == 4 && peer.session_committed && (peer.session_features & clipboard_features)) {
+            if (ngtcp2_conn_extend_max_stream_offset(c, id, clipboard_window - 4100) != 0)
+                return NGTCP2_ERR_CALLBACK_FAILURE;
+        }
+        return 0;
     }
 
     static int on_recv_stream_data(ngtcp2_conn* c, uint32_t flags, int64_t stream_id,
@@ -828,7 +920,8 @@ struct Peer {
         }
 
         if (stream_id == 4) {
-            if (peer.stage != proto::Stage::active || !peer.session_committed) {
+            if (!accepts_clipboard_stream(peer.stage == proto::Stage::active && peer.session_committed,
+                    peer.session_features, (flags & NGTCP2_STREAM_DATA_FLAG_FIN) != 0)) {
                 peer.terminate_session(sess::close_malformed);
                 return 0;
             }
@@ -837,6 +930,7 @@ struct Peer {
             while (!input.empty() && !peer.pending_close && peer.stage != proto::Stage::closed) {
                 proto::Context ctx{proto::Party::android, proto::Stage::active};
                 ctx.negotiated_features = peer.session_features;
+                ctx.pending = peer.clip_pending;
                 auto event = peer.clip_reader->consume(input, ctx);
                 if (event.status == proto::Status::incomplete) break;
                 if (event.status == proto::Status::close) {
@@ -844,15 +938,16 @@ struct Peer {
                     return 0;
                 }
                 if (event.status == proto::Status::delivered) {
-                    peer.handle_clipboard_message(event.message);
+                    try {
+                        peer.handle_clipboard_message(event.message);
+                    } catch (...) { peer.terminate_session(sess::close_failure); }
+                    if (auto write = std::get_if<proto::v1::Write>(&event.message))
+                        receiver::wipe_clipboard(*write->mutable_text());
                 }
             }
             if (size > 0 && !peer.pending_close) {
                 ngtcp2_conn_extend_max_stream_offset(c, stream_id, size);
                 ngtcp2_conn_extend_max_offset(c, size);
-            }
-            if (!peer.pending_close && (flags & NGTCP2_STREAM_DATA_FLAG_FIN)) {
-                peer.terminate_session(sess::close_malformed);
             }
             return 0;
         }
@@ -868,6 +963,8 @@ struct Peer {
         if (stream_id == 0) {
             peer.tx_acked = (std::max)(peer.tx_acked, offset + datalen);
             if (!peer.is_pairing) peer.compact_tx();
+        } else if (stream_id == 4) {
+            peer.clip_tx.acknowledge(offset, datalen);
         }
         return 0;
     }
@@ -973,6 +1070,7 @@ struct Peer {
         };
         if (window || control_enabled) {
             cb.recv_stream_data = on_recv_stream_data;
+            cb.stream_open = on_stream_open;
             cb.acked_stream_data_offset = on_acked_stream_data;
             cb.stream_close = on_stream_close;
             cb.stream_reset = on_stream_reset;
@@ -1024,6 +1122,8 @@ struct Peer {
         uint8_t out[1350];
         // Best-effort Stop on session stream 0 before QUIC application close.
         // Never splice Stop into a partially transmitted Ready frame.
+        // A best-effort Stop may otherwise retransmit revoked stream 4 data.
+        if (last_clip_id) ngtcp2_conn_shutdown_stream_write(c, 0, 4, code);
         if (!is_pairing && control_enabled && handshake_done && !stop_sent && code <= 9 &&
             tx_offset - tx_base == tx_buffer.size()) {
             stop_sent = true;
@@ -1095,6 +1195,11 @@ struct Peer {
             session_committed = true;
             stage = proto::Stage::active;
             if (input_sink) start_input_worker();
+            if (hooks.clipboard_backend_factory && (session_grants & clipboard_features)) {
+                if (!hooks.clipboard_worker)
+                    hooks.clipboard_worker = std::make_shared<receiver::ClipboardWorker>();
+                clipboard = hooks.clipboard_worker;
+            }
             grant_channel_credits();
             if (hooks.session_changed) hooks.session_changed();
             return true;
@@ -1113,6 +1218,7 @@ struct Peer {
         // A late packet must not refresh the clock or dispatch work before tick().
         if (data && !is_pairing && control_enabled) {
             received_at = clock_now();
+            if (clip_pending && received_at >= clip_deadline) terminate_session(sess::close_timeout);
             if (session_committed && input_worker) {
                 if (auto code = input_worker->poll(received_at)) terminate_session(*code);
             }
@@ -1194,6 +1300,10 @@ struct Peer {
             }
         }
 
+        if (!pending_close && clip_pending) {
+            try { pump_clipboard(); }
+            catch (...) { terminate_session(sess::close_failure); }
+        }
         if (pending_close) {
             send_close(c, info, time, *pending_close);
             return false;
@@ -1205,9 +1315,13 @@ struct Peer {
             return false;
         }
 
-        // Write pending stream 0 frames and control packets.
+        // Stream 0 first. Share the six-packet budget with clipboard and QUIC.
         uint8_t out[1350];
         for (int i = 0; i < 6; ++i) {
+            if ((clip_pending || !clip_tx.empty()) && !check_clipboard()) {
+                send_close(c, info, time, *pending_close);
+                return false;
+            }
             ngtcp2_ssize n = 0;
             const std::size_t pending_index = tx_offset - tx_base;
             if (handshake_done && pending_index < tx_buffer.size()) {
@@ -1235,6 +1349,21 @@ struct Peer {
                         paired_written_at = time;
                     }
                 }
+            } else if (auto bytes = clip_tx.pending(); !bytes.empty()) {
+                ngtcp2_ssize written = -1;
+                n = ngtcp2_conn_write_stream(c, nullptr, &info, out, sizeof(out), &written,
+                    NGTCP2_WRITE_STREAM_FLAG_NONE, 4,
+                    reinterpret_cast<uint8_t const*>(bytes.data()), bytes.size(), time);
+                if (n == NGTCP2_ERR_STREAM_DATA_BLOCKED)
+                    n = ngtcp2_conn_write_pkt(c, nullptr, &info, out, sizeof(out), time);
+                if (n < 0) {
+                    terminate_session(sess::close_failure);
+                    return false;
+                }
+                if (written > 0) {
+                    clip_tx.submitted(static_cast<std::size_t>(written));
+                    if (clip_tx.pending().empty()) clip_pending.reset();
+                }
             } else {
                 n = ngtcp2_conn_write_pkt(c, nullptr, &info, out, sizeof(out), time);
                 if (n < 0) return false;
@@ -1244,13 +1373,16 @@ struct Peer {
                 terminate_session(sess::close_failure);
                 return false;
             }
-            ngtcp2_conn_update_pkt_tx_time(c, time);
             if (stage == proto::Stage::ready && tx_offset - tx_base == tx_buffer.size() &&
                 !check_ready(true)) {
                 send_close(c, info, time, *pending_close);
                 return false;
             }
         }
+
+        // Pace the bounded batch as a unit. Updating after each packet can
+        // restrict bulk replies to one datagram per listener wakeup.
+        ngtcp2_conn_update_pkt_tx_time(c, time);
 
         // Legacy constructor updates handshake_done after flushing HANDSHAKE_DONE,
         // closing on the subsequent pump so isolated transport probes see confirmed.

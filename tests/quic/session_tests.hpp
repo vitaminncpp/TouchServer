@@ -36,6 +36,13 @@ struct SessionClient {
     bool stream0_opened{};
     bool stream2_opened{};
     bool stream4_opened{};
+    int stream4_open_error{};
+    bool replenish_clipboard{true};
+    bool drop_clip_packet{};
+    bool dropped_clip_packet{};
+    std::size_t clip_bytes{};
+    std::string rx4;
+    proto::StreamReader reader4{4};
     std::uint64_t remote_max_streams_uni{};
     std::uint64_t remote_max_streams_bidi{};
     std::uint64_t control_credit{8192};
@@ -115,6 +122,11 @@ struct SessionClient {
                 self.rx0.append(reinterpret_cast<char const*>(data), size);
                 if (self.replenish_control) ngtcp2_conn_extend_max_stream_offset(c, 0, size);
                 ngtcp2_conn_extend_max_offset(c, size);
+            } else if (id == 4 && size > 0) {
+                self.rx4.append(reinterpret_cast<char const*>(data), size);
+                self.clip_bytes += size;
+                if (self.replenish_clipboard) ngtcp2_conn_extend_max_stream_offset(c, 4, size);
+                ngtcp2_conn_extend_max_offset(c, size);
             }
             return 0;
         };
@@ -164,13 +176,16 @@ struct SessionClient {
     void queue_stream(int64_t sid, proto::Message const& msg, proto::Stage stage, bool fin = false) {
         auto pkt = proto::encode(msg, proto::Context{proto::Party::android, stage});
         probe::require(pkt.has_value(), "encode client message");
-        auto& s = tx[sid];
-        s.buf.append(pkt->bytes);
-        if (fin) s.fin = true;
+        queue_raw(sid, pkt->bytes, fin);
     }
 
     void queue_raw(int64_t sid, std::string const& bytes, bool fin = false) {
         auto& s = tx[sid];
+        if (sid == 4) {
+            // Keep client request addresses stable across back-to-back writes.
+            if (s.buf.empty()) s.buf.reserve(2 * receiver::ClipboardTx::max_frame);
+            probe::require(s.buf.size() + bytes.size() <= s.buf.capacity(), "clipboard fixture capacity");
+        }
         s.buf.append(bytes);
         if (fin) s.fin = true;
     }
@@ -229,8 +244,14 @@ struct SessionClient {
             }
             if (!stream4_opened && tx.count(4)) {
                 int64_t sid = -1;
-                if (ngtcp2_conn_open_bidi_stream(c, &sid, nullptr) == 0 && sid == 4)
+                stream4_open_error = ngtcp2_conn_open_bidi_stream(c, &sid, nullptr);
+                if (stream4_open_error == 0 && sid == 4) {
                     stream4_opened = true;
+                    if (replenish_clipboard) {
+                        ngtcp2_conn_extend_max_stream_offset(c, 4, 256 * 1024);
+                        ngtcp2_conn_extend_max_offset(c, 256 * 1024);
+                    }
+                }
             }
             for (auto& [sid, s] : tx) {
                 if (s.reset) {
@@ -253,7 +274,6 @@ struct SessionClient {
                     0, 0, reinterpret_cast<uint8_t const*>(d.data()), d.size(), ts);
                 if (n > 0) {
                     send(udp.handle, reinterpret_cast<char*>(out), static_cast<int>(n), 0);
-                    ngtcp2_conn_update_pkt_tx_time(c, ts);
                     sent_something = true;
                 }
                 if (accepted) pending_datagrams.erase(pending_datagrams.begin());
@@ -277,7 +297,6 @@ struct SessionClient {
                     if (s.fin && s.off == s.buf.size() && written >= 0) s.fin = false;
                     if (n > 0) {
                         send(udp.handle, reinterpret_cast<char*>(out), static_cast<int>(n), 0);
-                        ngtcp2_conn_update_pkt_tx_time(c, ts);
                         sent_something = true;
                         break;
                     }
@@ -288,8 +307,8 @@ struct SessionClient {
             n = ngtcp2_conn_write_pkt(c, nullptr, &info, out, sizeof(out), ts);
             if (n <= 0) break;
             send(udp.handle, reinterpret_cast<char*>(out), static_cast<int>(n), 0);
-            ngtcp2_conn_update_pkt_tx_time(c, ts);
         }
+        ngtcp2_conn_update_pkt_tx_time(c, ts);
     }
 
     void recv_all() {
@@ -299,6 +318,10 @@ struct SessionClient {
             int size = recv(udp.handle, packet, sizeof(packet), 0);
             if (size == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK) break;
             if (size <= 0) { closed = true; break; }
+            if (drop_clip_packet && !dropped_clip_packet && clip_bytes && size > 1000) {
+                dropped_clip_packet = true;
+                continue;
+            }
             ngtcp2_pkt_info info{};
             auto rc = ngtcp2_conn_read_pkt(conn.get(), &path, &info,
                 reinterpret_cast<uint8_t const*>(packet), size, probe::now());
@@ -313,6 +336,18 @@ struct SessionClient {
             }
             if (rc != 0) { closed = true; break; }
         }
+    }
+
+    std::optional<proto::v1::Result> pop_clip(std::uint64_t id, bool read) {
+        if (rx4.empty()) return {};
+        std::string_view view(rx4);
+        auto ev = reader4.consume(view, {proto::Party::desktop, proto::Stage::active,
+                                        proto::PendingClipboard{id, read}});
+        rx4.erase(0, rx4.size() - view.size());
+        if (ev.status == proto::Status::incomplete) return {};
+        probe::require(ev.status == proto::Status::delivered &&
+                       std::holds_alternative<proto::v1::Result>(ev.message), "valid clipboard reply");
+        return std::move(std::get<proto::v1::Result>(ev.message));
     }
 
     std::optional<proto::Message> pop(proto::Stage stage) {

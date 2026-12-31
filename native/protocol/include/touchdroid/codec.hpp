@@ -81,6 +81,7 @@ Event datagram(std::string_view bytes, Context context);
 class StreamReader {
 public:
     explicit StreamReader(std::uint64_t stream_id);
+    ~StreamReader();
     Event consume(std::string_view& input, Context context);
     Event unexpected_end();
 

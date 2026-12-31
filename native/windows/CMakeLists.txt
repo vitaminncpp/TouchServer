@@ -55,6 +55,8 @@ add_library(td_listener STATIC
     src/quic.cpp
     src/pairing.cpp
     src/windows_input.cpp
+    src/windows_clipboard.cpp
+    ../receiver/src/clipboard_worker.cpp
     ../receiver/src/session.cpp
     ../receiver/src/input_dispatcher.cpp
     ../receiver/src/input_worker.cpp

@@ -60,6 +60,10 @@ if(TARGET td_listener)
         add_test(NAME input.${case} COMMAND td_quic_probe input-${case})
         set_tests_properties(input.${case} PROPERTIES TIMEOUT 30)
     endforeach()
+    foreach(case roundtrip grants errors protocol retransmit timeout revoke isolation ipv6)
+        add_test(NAME clip.${case} COMMAND td_quic_probe clip-${case})
+        set_tests_properties(clip.${case} PROPERTIES TIMEOUT 45)
+    endforeach()
     # These listener fixtures all bind the production port on loopback.
     set_tests_properties(listener.lifecycle session.worker session.pause-reset
         session.locked session.lock-ready session.pause-health

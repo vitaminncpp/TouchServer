@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "MainWindow.xaml.h"
 #include <touchdroid/windows_input.hpp>
+#include <touchdroid/windows_clipboard.hpp>
 #include <robuffer.h>
 #include <winrt/Microsoft.UI.Xaml.Media.Imaging.h>
 #include <winrt/Windows.Networking.Connectivity.h>
@@ -203,8 +204,13 @@ namespace winrt::TouchDroid::implementation
         if (!listener_) {
             auto queue = DispatcherQueue();
             SessionConfig cfg;
-            cfg.implemented_features = touchdroid::receiver::session::feature_input; // 31; clipboard bits 32/64 stay clear.
+            cfg.implemented_features = touchdroid::receiver::session::feature_all; // Grants still default to 31.
             cfg.initial_smoothing = smoothing_;
+            if (!clipboardWorker_) clipboardWorker_ = std::make_shared<touchdroid::receiver::ClipboardWorker>();
+            cfg.clipboard_worker = clipboardWorker_;
+            cfg.clipboard_backend_factory = [] {
+                return std::make_unique<WindowsClipboardBackend>(real_clipboard_os());
+            };
             cfg.input_sink_factory = [](std::uint64_t) {
                 return std::make_unique<WindowsInputSink>(real_windows_backend());
             };

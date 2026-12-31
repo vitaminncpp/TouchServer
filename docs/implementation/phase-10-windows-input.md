@@ -10,7 +10,7 @@ Allow one admitted phone to control the signed-in user's unlocked Windows deskto
 
 Phase 10 connects `WindowsInputSink` (`native/windows/src/windows_input.cpp`) through the explicit `Listener(profile, notify, SessionConfig)` constructor from `DesktopNetwork.cpp` with `implemented_features = 31` (`feature_input`: pointer, buttons, keyboard/text, shortcuts, media; clipboard bits 32 and 64 stay clear). The default 2-arg `Listener` constructor and empty `SessionConfig` retain `implemented_features = 0` and a null sink factory for simulation and automated tests.
 
-This phase covers the five input capabilities. Keep direct clipboard transfer for Phase 11 and the broader WinUI walkthrough for Phase 12. Preserve the frozen wire format, existing pairing and Android code. Use a compatible physical Android build as a test peer.
+This phase covers the five input capabilities. Keep direct clipboard transfer for Phase 11 and broader WinUI walkthrough for Phase 12. Preserve the frozen wire format, existing pairing and Android code. Use a compatible physical Android build as a test peer.
 
 ## 10.1 Connect the native adapter
 

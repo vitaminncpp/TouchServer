@@ -1,6 +1,6 @@
 # TouchDroid Desktop implementation plan
 
-[Implementation guide](README.md) · Windows receiver · Version 1.0 · **[Phase 10 Windows input](phase-10-windows-input.md) passed automated x64 testing.** Controlled Windows and physical-phone checks remain open.
+[Implementation guide](README.md) · Windows receiver · Version 1.0 · **[Phase 10 Windows input](phase-10-windows-input.md) passed automated x64 testing.** Controlled Windows and physical-phone checks remain open. **[Phase 11 clipboard](phase-11-clipboard.md) is planned; implementation has not started.**
 
 The [WinUI solution](../../TouchDroid.slnx) targets x86, x64 and ARM64. The [main window](../../TouchDroid/TouchDroid/MainWindow.xaml) runs a private-network receiver with an optional simulation in the signed-in user's desktop session. Leave the original TouchServer repository and its listeners out of the build.
 
@@ -201,6 +201,8 @@ Use the [library evaluation criteria](technology-stack.md#shared-protocol-and-tr
 - [ ] **Exit 10.** Attach end-to-end AC-08 and AC-11 through AC-13 results from a physical phone and Windows desktop. Verify that no remote button or modifier remains held after termination.
 
 ## Phase 11. Implement independent clipboard transfers
+
+[Phase 11 plan](phase-11-clipboard.md) · Planned. Not yet implemented. Clipboard bits 32 and 64 remain clear (`implemented_features = 31`) until the isolated stream 4 worker and Windows adapter pass automated verification.
 
 - [ ] **11.1 Isolate clipboard work.**
   - [ ] Use a dedicated worker on stream 4 with one outstanding request, IDs starting at 1 and a session-generation check before access and response.

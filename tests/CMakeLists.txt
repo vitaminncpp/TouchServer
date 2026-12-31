@@ -34,6 +34,16 @@ foreach(test loss fractions coalescing validation watchdog safety deadlines idle
 endforeach()
 
 if(WIN32)
+    add_executable(td_clip_tests clipboard_tests.cpp)
+    target_link_libraries(td_clip_tests PRIVATE td_windows_clipboard)
+    if(MSVC)
+        target_compile_options(td_clip_tests PRIVATE /W4 /permissive-)
+    endif()
+    foreach(test utf8 ops worker tx)
+        add_test(NAME native.clip_${test} COMMAND td_clip_tests ${test})
+        set_tests_properties(native.clip_${test} PROPERTIES TIMEOUT 15)
+    endforeach()
+
     add_executable(td_profile_tests profile_tests.cpp)
     target_link_libraries(td_profile_tests PRIVATE td_profile ole32)
     add_test(NAME native.windows_profile COMMAND td_profile_tests)

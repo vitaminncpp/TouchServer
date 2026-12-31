@@ -588,6 +588,8 @@ struct Listener::Worker {
                                 hooks.on_simulated_input = session_config.on_simulated_input;
                                 hooks.on_release_owned = session_config.on_release_owned;
                                 hooks.on_cancel_clipboard = session_config.on_cancel_clipboard;
+                                hooks.clipboard_backend_factory = session_config.clipboard_backend_factory;
+                                hooks.clipboard_worker = session_config.clipboard_worker;
                                 hooks.input_sink_factory = session_config.input_sink_factory;
                                 hooks.on_input_failure = [this](bool unresolved, std::uint64_t code) {
                                     {

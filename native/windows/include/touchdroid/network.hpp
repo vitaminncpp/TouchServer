@@ -4,6 +4,7 @@
 #include <touchdroid/profile.hpp>
 #include <touchdroid/session.hpp>
 #include <touchdroid/input_dispatcher.hpp>
+#include <touchdroid/clipboard_worker.hpp>
 #include <functional>
 #include <memory>
 #include <string>
@@ -42,6 +43,8 @@ struct SessionConfig {
                        std::uint32_t grants)> on_simulated_input;
     std::function<void(std::uint64_t generation)> on_release_owned;
     std::function<void(std::uint64_t generation)> on_cancel_clipboard;
+    receiver::ClipboardFactory clipboard_backend_factory;
+    std::shared_ptr<receiver::ClipboardWorker> clipboard_worker;
     std::function<std::unique_ptr<receiver::InputSink>(std::uint64_t)> input_sink_factory;
     std::function<void(bool unresolved_release, std::uint64_t close_code)> on_input_failure;
 };

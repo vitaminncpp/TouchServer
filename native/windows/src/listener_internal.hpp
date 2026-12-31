@@ -16,6 +16,11 @@
 namespace touchdroid::windows::network {
 constexpr unsigned default_port = 5480;
 
+inline bool accepts_clipboard_stream(bool active, std::uint32_t features, bool fin) {
+    namespace s = receiver::session;
+    return active && (features & (s::feature_clip_read | s::feature_clip_write)) && !fin;
+}
+
 struct Address {
     sockaddr_storage value{};
     unsigned prefix{};
@@ -113,6 +118,8 @@ public:
                            std::uint32_t grants)> on_simulated_input;
         std::function<void(std::uint64_t generation)> on_release_owned;
         std::function<void(std::uint64_t generation)> on_cancel_clipboard;
+        receiver::ClipboardFactory clipboard_backend_factory;
+        std::shared_ptr<receiver::ClipboardWorker> clipboard_worker;
         // Per-session InputSink factory. Live desktop supplies WindowsInputSink;
         // default stays null for simulation and automated tests.
         std::function<std::unique_ptr<receiver::InputSink>(std::uint64_t generation)> input_sink_factory;
