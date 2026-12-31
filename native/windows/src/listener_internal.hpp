@@ -101,6 +101,7 @@ public:
     struct ControlHooks {
         std::uint32_t implemented_features{};
         std::uint64_t network_generation{};
+        bool initial_smoothing{};
         std::function<Time()> now; // Optional fake clock hook for deterministic tests.
         std::function<bool()> can_admit;
         std::function<std::uint64_t()> ineligible_code;
@@ -112,9 +113,11 @@ public:
                            std::uint32_t grants)> on_simulated_input;
         std::function<void(std::uint64_t generation)> on_release_owned;
         std::function<void(std::uint64_t generation)> on_cancel_clipboard;
-        // Optional per-session InputSink factory (Phase 09 recording/test sinks only).
-        // Live Windows builds leave this null until Phase 10 adds SendInput.
+        // Per-session InputSink factory. Live desktop supplies WindowsInputSink;
+        // default stays null for simulation and automated tests.
         std::function<std::unique_ptr<receiver::InputSink>(std::uint64_t generation)> input_sink_factory;
+        // Redacted local input failure hook (never carries typed content or keys).
+        std::function<void(bool unresolved_release, std::uint64_t close_code)> on_input_failure;
     };
 
     // Legacy constructor for isolated transport tests (closes before admission).
@@ -125,6 +128,7 @@ public:
          std::function<void()> pairing_changed, ControlHooks hooks = {});
     ~Quic();
     void pump(Socket& socket);
+    void set_smoothing(bool enabled);
     bool wait_input_idle(std::chrono::milliseconds limit);
     size_t active() const;
     void set_pairing_open(bool open);

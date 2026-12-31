@@ -61,11 +61,42 @@ struct DispatchResult {
     const char* reason{};
 };
 
+struct InputError {
+    std::uint64_t close_code{session::close_failure};
+    const char* reason{};
+};
+
+struct RepeatSettings {
+    std::chrono::milliseconds delay{};
+    std::chrono::milliseconds interval{};
+    bool enabled() const noexcept {
+        return delay.count() > 0 && interval.count() > 0;
+    }
+};
+
 // Replaceable output sink. Phase 09 uses a recording sink only; Phase 10 adds
 // the native Windows SendInput adapter. Returning false signals injection failure
 // and causes immediate cleanup and session closure.
 struct InputSink {
+    using SubmitGate = std::function<std::optional<std::uint64_t>()>;
     virtual ~InputSink() = default;
+    // Read-only desktop eligibility. The listener also checks this before Ready.
+    virtual bool is_interactive() const noexcept { return true; }
+    // Optional pre-flight validation invoked before flushing residual motion or
+    // applying any effect. Rejects unmapped keys, malformed text, and conflicts
+    // with held or local state atomically.
+    virtual std::optional<InputError> prepare(OrderedOp const& op,
+                                              std::uint32_t held_buttons,
+                                              std::set<std::uint8_t> const& held_keys) {
+        (void)op; (void)held_buttons; (void)held_keys;
+        return std::nullopt;
+    }
+    // Optional cancellation/eligibility gate checked immediately before each
+    // individual OS submission (never blocks cleanup releases).
+    virtual void set_submit_gate(SubmitGate gate) { (void)gate; }
+    // Optional hook to flush authorized residual movement (e.g. smoothing)
+    // before every ordered boundary, including Checkpoint and Held.
+    virtual bool flush_residual() { return true; }
     virtual bool move_pointer(std::int32_t dx_px, std::int32_t dy_px) = 0;
     virtual bool scroll(std::int32_t dx_detent, std::int32_t dy_detent) = 0;
     virtual bool button(std::uint32_t button, bool down) = 0;
@@ -76,6 +107,13 @@ struct InputSink {
     // Cleanup releases only session-owned inputs; never touch local inputs.
     virtual void release_button(std::uint32_t button) noexcept = 0;
     virtual void release_key(std::uint8_t usage) noexcept = 0;
+    // Releases any adapter-owned temporary chord, media, or partial-text downs.
+    virtual void finish_cleanup() noexcept {}
+    virtual bool has_unresolved_releases() const noexcept { return false; }
+    virtual std::uint64_t failure_code() const noexcept { return session::close_failure; }
+    virtual bool can_repeat_key(std::uint8_t usage) const noexcept { (void)usage; return false; }
+    virtual RepeatSettings repeat_settings() const noexcept { return {}; }
+    virtual bool repeat_key(std::uint8_t usage) { (void)usage; return true; }
 };
 
 // Single-session, serialized input ordering and held-input safety engine.
@@ -126,6 +164,7 @@ public:
     bool watchdog_active() const noexcept { return hold_deadline_.has_value(); }
     std::optional<Time> hold_deadline() const noexcept { return hold_deadline_; }
     bool has_pending_motion() const noexcept { return pending_motion_.has_value(); }
+    bool has_unresolved_releases() const noexcept { return sink_.has_unresolved_releases(); }
     std::uint64_t dropped_motion() const noexcept { return dropped_motion_; }
     std::uint64_t coalesced_motion() const noexcept { return coalesced_motion_; }
     std::uint64_t close_code() const noexcept { return close_code_; }

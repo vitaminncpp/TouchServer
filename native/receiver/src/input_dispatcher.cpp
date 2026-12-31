@@ -32,7 +32,14 @@ void InputDispatcher::cleanup() noexcept {
     pending_motion_.reset();
     hold_deadline_.reset();
 
-    // Release only session-owned held inputs, in canonical order (normal keys before modifiers).
+    // Release adapter-owned temporary presses (reverse chord order) first so
+    // ordinary keys always release before session-owned modifiers.
+    sink_.finish_cleanup();
+
+    // Release only session-owned held inputs, ordinary keys before modifiers.
+    for (std::uint8_t usage : held_keys_) {
+        if (usage < 0xE0u) sink_.release_key(usage);
+    }
     for (std::uint32_t btn = 1; btn <= 5; ++btn) {
         const std::uint32_t bit = 1u << (btn - 1);
         if (held_buttons_ & bit) {
@@ -40,9 +47,8 @@ void InputDispatcher::cleanup() noexcept {
         }
     }
     held_buttons_ = 0;
-
     for (std::uint8_t usage : held_keys_) {
-        sink_.release_key(usage);
+        if (usage >= 0xE0u) sink_.release_key(usage);
     }
     held_keys_.clear();
 }
@@ -105,14 +111,14 @@ DispatchResult InputDispatcher::apply_motion_totals(std::int32_t x, std::int32_t
         if (gate_) if (auto code = gate_()) return fail(*code, "pointer cancelled");
         if (!sink_.move_pointer(static_cast<std::int32_t>(px),
                                 static_cast<std::int32_t>(py))) {
-            return fail(session::close_failure, "pointer injection failed");
+            return fail(sink_.failure_code(), "pointer injection failed");
         }
     }
     if (det_x != 0 || det_y != 0) {
         if (gate_) if (auto code = gate_()) return fail(*code, "scroll cancelled");
         if (!sink_.scroll(static_cast<std::int32_t>(det_x),
                           static_cast<std::int32_t>(det_y))) {
-            return fail(session::close_failure, "scroll injection failed");
+            return fail(sink_.failure_code(), "scroll injection failed");
         }
     }
     return {DispatchResult::Status::ok, 0, nullptr};
@@ -296,6 +302,16 @@ DispatchResult InputDispatcher::dispatch_ordered(Time now, OrderedOp const& op,
     if (validation.status != DispatchResult::Status::ok) {
         return fail(validation.close_code, validation.reason);
     }
+    if (auto prep = sink_.prepare(op, held_buttons_, held_keys_)) {
+        return fail(prep->close_code, prep->reason ? prep->reason : "prepare failed");
+    }
+
+    // Flush any authorized residual movement (e.g. smoothing) before this ordered
+    // boundary, including Checkpoint and Held, even when final delta is zero.
+    if (gate_) if (auto code = gate_()) return fail(*code, "operation cancelled");
+    if (!sink_.flush_residual()) {
+        return fail(sink_.failure_code(), "residual flush failed");
+    }
 
     // Reconcile any remaining epoch displacement exactly once before the operation.
     pending_motion_.reset();
@@ -314,7 +330,7 @@ DispatchResult InputDispatcher::dispatch_ordered(Time now, OrderedOp const& op,
     case OpKind::button: {
         const bool down = (op.state == input::state_down);
         if (!sink_.button(op.button, down)) {
-            return fail(session::close_failure, "button injection failed");
+            return fail(sink_.failure_code(), "button injection failed");
         }
         const std::uint32_t bit = 1u << (op.button - 1);
         if (down) held_buttons_ |= bit;
@@ -327,7 +343,7 @@ DispatchResult InputDispatcher::dispatch_ordered(Time now, OrderedOp const& op,
         const bool down = (op.state == input::state_down);
         const auto usage = static_cast<std::uint8_t>(op.usage);
         if (!sink_.key(usage, down)) {
-            return fail(session::close_failure, "key injection failed");
+            return fail(sink_.failure_code(), "key injection failed");
         }
         if (down) held_keys_.insert(usage);
         else held_keys_.erase(usage);
@@ -337,19 +353,19 @@ DispatchResult InputDispatcher::dispatch_ordered(Time now, OrderedOp const& op,
 
     case OpKind::text:
         if (!sink_.text(op.text)) {
-            return fail(session::close_failure, "text injection failed");
+            return fail(sink_.failure_code(), "text injection failed");
         }
         break;
 
     case OpKind::shortcut:
         if (!sink_.shortcut(op.action)) {
-            return fail(session::close_failure, "shortcut injection failed");
+            return fail(sink_.failure_code(), "shortcut injection failed");
         }
         break;
 
     case OpKind::media:
         if (!sink_.media(op.action)) {
-            return fail(session::close_failure, "media injection failed");
+            return fail(sink_.failure_code(), "media injection failed");
         }
         break;
 

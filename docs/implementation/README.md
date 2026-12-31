@@ -17,6 +17,7 @@ Build one Windows receiver per signed-in user and a foreground Android controlle
 | [Phase 07 QR and PIN enrollment](phase-07-pairing.md) | Pairing window, `td_pin` SPAKE2-P256 staticlib, QR bitmap, approval UI and loopback QUIC tests |
 | [Phase 08 session management](phase-08-sessions.md) | Single-controller admission, effective grants, heartbeats, local termination and x64 Debug results |
 | [Phase 09 input ordering and recovery](phase-09-input.md) | Input worker, negotiated permissions, queue limits, one-second hold watchdog and recording adapter results |
+| [Phase 10 Windows input](phase-10-windows-input.md) | Native adapter, input safety regressions, x64 results and outstanding physical-device checks |
 | [High-level architecture](high-level-architecture.md) | Component diagram, proposed modules, ownership, concurrency, admission, dispatch and teardown |
 | [Technology stack, APIs and libraries](technology-stack.md) | Current project settings, proposed Windows and Android APIs, third-party candidates and compatibility risks |
 | [Product requirements](../specifications/product-specification.md) | Required behavior and permissions for both apps |

@@ -1,6 +1,7 @@
 #pragma once
 #include "session_tests.hpp"
 #include <touchdroid/input_dispatcher.hpp>
+#include <touchdroid/windows_input.hpp>
 #include <future>
 #include <set>
 #include <string>
@@ -466,6 +467,167 @@ inline void test_control_during_input() {
         std::get<proto::v1::Pong>(*pong).nonce() == 113, "blocked input cannot block heartbeats");
     probe::require(rig.service->wait_input_idle(1s), "worker resumed");
 }
+
+inline void test_win_features_and_zero_motion_button() {
+    TestIdentity desktop;
+    Socket sock(loopback(false), 0);
+    probe::require(sock.port() != 0, "bind win features socket");
+    pairing::Window window;
+    std::mutex mu;
+    std::vector<INPUT> calls;
+    Quic::ControlHooks hooks;
+    hooks.implemented_features = sess::feature_input; // 31; clipboard bits 32 & 64 must stay clear!
+    hooks.network_generation = 1;
+    hooks.input_sink_factory = [&](std::uint64_t) {
+        WindowsInputBackend b;
+        b.send_input = [&](unsigned count, INPUT* inputs, int) -> unsigned {
+            std::lock_guard lock(mu);
+            for (unsigned i = 0; i < count; ++i) calls.push_back(inputs[i]);
+            return count;
+        };
+        b.is_vk_down = [](int) { return false; };
+        b.is_interactive = [] { return true; };
+        return std::make_unique<WindowsInputSink>(std::move(b));
+    };
+    auto service = std::make_unique<Quic>(*desktop.profile, window, "Win-PC", [] {}, hooks);
+    auto pump_until = [&](SessionClient& phone, std::function<bool()> done) {
+        auto deadline = std::chrono::steady_clock::now() + 3000ms;
+        while (!done() && std::chrono::steady_clock::now() < deadline) {
+            phone.tick();
+            service->pump(sock);
+            probe::require(service->wait_input_idle(2s), "win idle");
+            phone.recv_all();
+            std::this_thread::sleep_for(1ms);
+        }
+    };
+
+    // Case 1: Saved 127 + Hello 127 -> Ready advertises features=31, grants=31 (no clipboard).
+    {
+        SessionClient phone(desktop.profile->device_id());
+        probe::require(desktop.profile->save(phone.identity.pin, {"P1", 127}), "seed 127");
+        phone.connect_to(sock);
+        phone.queue_hello("P1", 127);
+        std::optional<proto::Message> ready;
+        pump_until(phone, [&] { if (!ready) ready = phone.pop(proto::Stage::ready); return ready.has_value() || phone.closed; });
+        probe::require(ready && std::holds_alternative<proto::v1::Ready>(*ready), "Ready 1");
+        auto const& r = std::get<proto::v1::Ready>(*ready);
+        probe::require(r.features() == 31u && r.grants() == 31u, "Phase 10 max mask is 31");
+        service->close_session(sess::close_normal);
+        pump_until(phone, [&] { return phone.closed; });
+    }
+
+    // Case 2: Pointer grant disabled (buttons only = 2) still allows authorized button with zero motion.
+    {
+        { std::lock_guard lock(mu); calls.clear(); }
+        SessionClient phone(desktop.profile->device_id());
+        probe::require(desktop.profile->save(phone.identity.pin, {"P2", sess::feature_buttons}), "seed buttons only");
+        phone.connect_to(sock);
+        phone.queue_hello("P2", sess::feature_input);
+        std::optional<proto::Message> ready;
+        pump_until(phone, [&] { if (!ready) ready = phone.pop(proto::Stage::ready); return ready.has_value() || phone.closed; });
+        probe::require(ready && std::holds_alternative<proto::v1::Ready>(*ready), "Ready 2");
+        probe::require(std::get<proto::v1::Ready>(*ready).grants() == sess::feature_buttons, "buttons only grant");
+        queue_down(phone);
+        pump_until(phone, [&] {
+            std::lock_guard lock(mu);
+            return calls.size() >= 1 || phone.closed;
+        });
+        std::lock_guard lock(mu);
+        probe::require(!phone.closed && calls.size() == 1 && calls[0].mi.dwFlags == MOUSEEVENTF_LEFTDOWN,
+                       "zero-motion button succeeds without pointer grant");
+        service->close_session(sess::close_normal);
+    }
+}
+
+inline void test_win_pipeline_smoothing_and_failure() {
+    TestIdentity desktop;
+    Socket sock(loopback(false), 0);
+    probe::require(sock.port() != 0, "bind win pipeline socket");
+    pairing::Window window;
+    std::mutex mu;
+    std::vector<INPUT> calls;
+    std::atomic<bool> fail_next{false};
+    std::atomic<bool> fail_cleanup{false};
+    std::atomic<bool> unresolved_seen{false};
+    std::atomic<std::uint64_t> fail_code_seen{0};
+    std::atomic<std::int64_t> elapsed_ms{0};
+    Quic::ControlHooks hooks;
+    hooks.implemented_features = sess::feature_input;
+    hooks.network_generation = 1;
+    hooks.initial_smoothing = true;
+    hooks.now = [&] { return Quic::Time{} + std::chrono::milliseconds(elapsed_ms.load()); };
+    hooks.on_input_failure = [&](bool unresolved, std::uint64_t code) {
+        unresolved_seen.store(unresolved);
+        fail_code_seen.store(code);
+    };
+    hooks.input_sink_factory = [&](std::uint64_t) {
+        WindowsInputBackend b;
+        b.send_input = [&](unsigned count, INPUT* inputs, int) -> unsigned {
+            if (fail_next.load()) return 0;
+            if (fail_cleanup.load() && (inputs[0].mi.dwFlags & MOUSEEVENTF_LEFTUP)) return 0;
+            std::lock_guard lock(mu);
+            for (unsigned i = 0; i < count; ++i) calls.push_back(inputs[i]);
+            return count;
+        };
+        b.is_vk_down = [](int) { return false; };
+        b.is_interactive = [] { return true; };
+        return std::make_unique<WindowsInputSink>(std::move(b));
+    };
+    auto service = std::make_unique<Quic>(*desktop.profile, window, "Win-PC", [] {}, hooks);
+    auto pump_until = [&](SessionClient& phone, std::function<bool()> done) {
+        auto deadline = std::chrono::steady_clock::now() + 3000ms;
+        while (!done() && std::chrono::steady_clock::now() < deadline) {
+            phone.tick();
+            service->pump(sock);
+            probe::require(service->wait_input_idle(2s), "pipeline idle");
+            phone.recv_all();
+            std::this_thread::sleep_for(1ms);
+        }
+    };
+
+    SessionClient phone(desktop.profile->device_id());
+    probe::require(desktop.profile->save(phone.identity.pin, {"P3", 31}), "seed 31");
+    phone.connect_to(sock);
+    phone.queue_hello("P3", 31);
+    std::optional<proto::Message> ready;
+    pump_until(phone, [&] { if (!ready) ready = phone.pop(proto::Stage::ready); return ready.has_value() || phone.closed; });
+    probe::require(ready && std::holds_alternative<proto::v1::Ready>(*ready), "Ready 3");
+
+    // Smoothed loss trace over real QUIC: +5, skip 12, +16, Button@22.
+    phone.queue_datagram(encode_motion_dgram(1, 1, 5 * 256, 0, 1));
+    pump_until(phone, [&] { std::lock_guard lock(mu); return !calls.empty(); });
+    phone.queue_datagram(encode_motion_dgram(1, 3, 16 * 256, 0, 3));
+    pump_until(phone, [&] { std::lock_guard lock(mu); return calls.size() >= 2; });
+    proto::v1::Button btn;
+    auto* end = btn.mutable_end();
+    end->set_epoch(1); end->set_seq(4); end->set_x(22 * 256); end->set_y(0);
+    end->set_scroll_x(0); end->set_scroll_y(0); end->set_time_us(4);
+    btn.set_button(1); btn.set_state(1);
+    phone.queue_stream(2, btn, proto::Stage::active);
+    pump_until(phone, [&] {
+        std::lock_guard lock(mu);
+        return !calls.empty() && calls.back().mi.dwFlags == MOUSEEVENTF_LEFTDOWN;
+    });
+    {
+        std::lock_guard lock(mu);
+        std::int64_t total_x = 0;
+        for (auto const& ev : calls)
+            if (ev.type == INPUT_MOUSE && (ev.mi.dwFlags & MOUSEEVENTF_MOVE)) total_x += ev.mi.dx;
+        probe::require(total_x == 22, "QUIC smoothed exact +22");
+    }
+
+    // Inject failure + failed cleanup release -> code 9 and unresolved_seen!
+    fail_next.store(true);
+    fail_cleanup.store(true);
+    proto::v1::Key k;
+    set_end(k.mutable_end(), 2);
+    k.set_usage(0x04); k.set_state(1);
+    phone.queue_stream(2, k, proto::Stage::active);
+    pump_until(phone, [&] { return phone.closed; });
+    probe::require(phone.closed && phone.app_close_set && phone.app_close_code == sess::close_failure &&
+                   unresolved_seen.load() && fail_code_seen.load() == sess::close_failure,
+                   "QUIC partial failure closes with 9 and reports unresolved release");
+}
 } // namespace input_test_detail
 
 struct InputTest {
@@ -482,6 +644,8 @@ struct InputTest {
                  test == "input-edit") test_batch(test);
         else if (test == "input-coalescing") test_coalesced_batch();
         else if (test == "input-control") test_control_during_input();
+        else if (test == "input-win-features") test_win_features_and_zero_motion_button();
+        else if (test == "input-win-pipeline") test_win_pipeline_smoothing_and_failure();
         else throw std::runtime_error("unknown input test");
     }
 };

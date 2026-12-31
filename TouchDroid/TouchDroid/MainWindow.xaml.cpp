@@ -424,6 +424,7 @@ namespace winrt::TouchDroid::implementation
     void MainWindow::toggleSmooth(bool enabled)
     {
         smoothing_ = enabled;
+        if (listener_) listener_->set_smoothing(enabled);
         saveSetting(L"CursorSmoothing", enabled);
         render();
     }
@@ -541,7 +542,7 @@ namespace winrt::TouchDroid::implementation
                 !s.profile_ready ? L"Desktop identity" : s.locked ? L"Session unavailable" : s.paused ? L"Server paused" : L"Server offline");
             HeroDetail().Text(stalled ? L"No replies. Input suspended." :
                 active ? L"192.0.2.42  \u00b7  Latency unavailable" :
-                !simulation_ && s.listening() ? L"QUIC transport only. Control handlers disabled." :
+                !simulation_ && s.listening() ? L"Ready for a paired phone on this network." :
                 s.can_admit() ? L"Try the sample phone without sending input." :
                 s.listening() ? L"Sample forgotten. Restore it in Settings." : reason);
         }

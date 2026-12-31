@@ -2,6 +2,7 @@
 #include "listener_internal.hpp"
 #include <touchdroid/codec.hpp>
 #include <touchdroid/session.hpp>
+#include <touchdroid/windows_input.hpp>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -859,6 +860,90 @@ inline void test_termination_and_identity() {
 } // namespace session_test_detail
 
 struct SessionTest {
+    static void test_input_lifecycle(std::string_view test) {
+        using namespace session_test_detail;
+        TestIdentity host;
+        auto platform = std::make_shared<TestPlatform>();
+        platform->available = true;
+        SessionClient phone(host.profile->device_id());
+        probe::require(host.profile->save(phone.identity.pin, {"Phone", 31}), "seed input peer");
+        std::atomic<unsigned> checks{}, downs{}, ups{}, failures{};
+        SessionConfig config;
+        config.implemented_features = sess::feature_input;
+        config.on_input_failure = [&](bool unresolved, std::uint64_t) {
+            if (unresolved) ++failures;
+        };
+        config.input_sink_factory = [&](std::uint64_t) {
+            WindowsInputBackend backend;
+            backend.is_interactive = [&] {
+                const auto attempt = ++checks;
+                if (test == "session-locked") return false;
+                if (test == "session-lock-ready") return attempt == 1;
+                return true;
+            };
+            backend.is_vk_down = [](int) { return false; };
+            backend.send_input = [&](unsigned count, INPUT* inputs, int) -> unsigned {
+                if (inputs->mi.dwFlags == MOUSEEVENTF_LEFTUP) {
+                    ++ups;
+                    std::this_thread::sleep_for(50ms);
+                    return 0; // A failed release must reach the owner even on shutdown.
+                }
+                ++downs;
+                return count;
+            };
+            return std::make_unique<WindowsInputSink>(std::move(backend));
+        };
+        auto listener = std::unique_ptr<Listener>(new Listener(host.profile, [] {}, platform, config));
+        auto deadline = std::chrono::steady_clock::now() + 3s;
+        while (!platform->announced && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(5ms);
+        probe::require(platform->announced, "listener ready");
+        auto addr = loopback(false);
+        reinterpret_cast<sockaddr_in*>(&addr.value)->sin_port = htons(default_port);
+        phone.connect_to(addr);
+        auto wait = [&](auto done) {
+            auto end = std::chrono::steady_clock::now() + 3s;
+            while (!done() && std::chrono::steady_clock::now() < end) {
+                phone.tick();
+                phone.recv_all();
+                std::this_thread::sleep_for(1ms);
+            }
+            return done();
+        };
+        probe::require(wait([&] { return phone.confirmed; }), "TLS complete");
+        phone.queue_hello("Phone", 31);
+        probe::require(wait([&] { return phone.closed || !phone.rx0.empty(); }), "admission response");
+        if (test != "session-pause-health") {
+            probe::require(wait([&] { return phone.closed; }) && phone.app_close_set &&
+                phone.app_close_code == sess::close_paused, "lock closes with code 4");
+            // A complete Stop may precede the QUIC close if no Ready bytes
+            // were staged. Backpressure may also leave the stream empty.
+            if (!phone.rx0.empty()) {
+                auto message = phone.pop(proto::Stage::ready);
+                auto stop = message ? std::get_if<proto::v1::Stop>(&*message) : nullptr;
+                probe::require(stop && stop->reason() == sess::close_paused && phone.rx0.empty(),
+                    "locked peer can receive only Stop(4), never Ready");
+            }
+            probe::require(!listener->session_snapshot().occupied() && !downs && !ups,
+                "locked desktop has no session or input");
+            return;
+        }
+        auto ready = phone.pop(proto::Stage::ready);
+        probe::require(ready && std::holds_alternative<proto::v1::Ready>(*ready), "unlocked admission");
+        proto::v1::Button down;
+        auto* m = down.mutable_end();
+        m->set_epoch(1); m->set_seq(0); m->set_x(0); m->set_y(0);
+        m->set_scroll_x(0); m->set_scroll_y(0); m->set_time_us(1);
+        down.set_button(1); down.set_state(1);
+        phone.queue_stream(2, down, proto::Stage::active);
+        probe::require(wait([&] { return downs != 0; }), "held button");
+        auto final = listener->stop_and_collect(sess::close_paused);
+        probe::require(final.has_failure && final.unresolved_release && final.close_code == sess::close_paused &&
+            failures == 1 && downs == 1 && ups == 1, "pause collected the delayed failure before return");
+        listener->stop_for_pause();
+        probe::require(listener->input_health().unresolved_release && ups == 1, "idempotent stop retains health");
+    }
+
     static void test_worker(bool pause) {
         using namespace session_test_detail;
         TestIdentity host;
@@ -940,6 +1025,8 @@ struct SessionTest {
         else if (test == "session-framing") test_framing();
         else if (test == "session-liveness") test_liveness_and_datagrams();
         else if (test == "session-termination") test_termination_and_identity();
+        else if (test == "session-locked" || test == "session-lock-ready" || test == "session-pause-health")
+            test_input_lifecycle(test);
         else if (test == "session-worker" || test == "session-pause-reset")
             test_worker(test == "session-pause-reset");
         else if (test == "session-just-before" || test == "session-deadline" ||

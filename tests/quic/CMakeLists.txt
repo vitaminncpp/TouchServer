@@ -50,17 +50,18 @@ if(TARGET td_listener)
         add_test(NAME pairing.${case} COMMAND td_quic_probe pair-${case})
         set_tests_properties(pairing.${case} PROPERTIES TIMEOUT 30)
     endforeach()
-    foreach(case ok matrix race framing liveness termination worker pause-reset
+    foreach(case ok matrix race framing liveness termination worker pause-reset locked lock-ready pause-health
                  just-before deadline expiry-cleanup zero-credit partial-credit reset direction)
         add_test(NAME session.${case} COMMAND td_quic_probe session-${case})
         set_tests_properties(session.${case} PROPERTIES TIMEOUT 30)
     endforeach()
     foreach(case loss watchdog safety ipv6 negotiated grant-denied exact reset
-            stall paused slow edit coalescing control)
+            stall paused slow edit coalescing control win-features win-pipeline)
         add_test(NAME input.${case} COMMAND td_quic_probe input-${case})
         set_tests_properties(input.${case} PROPERTIES TIMEOUT 30)
     endforeach()
     # These listener fixtures all bind the production port on loopback.
     set_tests_properties(listener.lifecycle session.worker session.pause-reset
+        session.locked session.lock-ready session.pause-health
         PROPERTIES RESOURCE_LOCK listener_port_5480)
 endif()

@@ -54,6 +54,7 @@ add_library(td_listener STATIC
     src/discovery.cpp
     src/quic.cpp
     src/pairing.cpp
+    src/windows_input.cpp
     ../receiver/src/session.cpp
     ../receiver/src/input_dispatcher.cpp
     ../receiver/src/input_worker.cpp
@@ -67,7 +68,7 @@ target_link_libraries(td_listener
     PUBLIC touchdroid::wire
     PRIVATE td_pin ngtcp2_crypto_boringssl_static ngtcp2_static
         ssl crypto ws2_32 dnsapi iphlpapi crypt32 bcrypt ncrypt ole32 oleaut32 uuid
-        ntdll userenv advapi32 synchronization)
+        ntdll userenv advapi32 synchronization user32 wtsapi32)
 if(MSVC)
     target_compile_options(td_listener PRIVATE /W4 /permissive-)
 endif()

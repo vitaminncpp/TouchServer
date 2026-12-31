@@ -589,6 +589,21 @@ struct Peer {
             session_features = ticket.features;
             session_grants = ticket.grants;
 
+            // Probe the actual configured desktop while the slot is reserved.
+            // Do not send even a prefix of Ready to a locked desktop.
+            if (hooks.input_sink_factory) {
+                try {
+                    input_sink = hooks.input_sink_factory(session_gen);
+                } catch (...) {
+                    terminate_session(sess::close_failure);
+                    return;
+                }
+                if (!input_sink || !input_sink->is_interactive()) {
+                    terminate_session(input_sink ? sess::close_paused : sess::close_failure);
+                    return;
+                }
+            }
+
             // Encode Ready BEFORE committing Connected.
             proto::v1::Ready ready;
             ready.set_minor(0);
@@ -1038,6 +1053,8 @@ struct Peer {
         receiver::InputWorker::Policy policy;
         policy.grants = session_grants;
         policy.now = hooks.now;
+        policy.initial_smoothing = hooks.initial_smoothing;
+        policy.on_failure = hooks.on_input_failure;
         policy.cancelled = [store = &profile, pin = peer_id, features = session_features,
                             grants = session_grants, can_admit = hooks.can_admit,
                             denied = hooks.ineligible_code, local = hooks.input_cancelled]()
@@ -1065,6 +1082,8 @@ struct Peer {
             terminate_session(sess::close_timeout);
         } else if (!profile.ready() || !record) {
             terminate_session(record ? sess::close_auth_failed : sess::close_revoked);
+        } else if (input_sink && !input_sink->is_interactive()) {
+            terminate_session(sess::close_paused);
         } else if (hooks.can_admit && !hooks.can_admit()) {
             terminate_session(hooks.ineligible_code ? hooks.ineligible_code() : sess::close_paused);
         } else if (hooks.network_generation != sessions.current_network_generation() ||
@@ -1075,14 +1094,7 @@ struct Peer {
         } else if (sessions.commit_ready(now, session_gen, true, record->grants)) {
             session_committed = true;
             stage = proto::Stage::active;
-            if (hooks.input_sink_factory) {
-                input_sink = hooks.input_sink_factory(session_gen);
-                if (!input_sink) {
-                    terminate_session(sess::close_failure);
-                    return false;
-                }
-                start_input_worker();
-            }
+            if (input_sink) start_input_worker();
             grant_channel_credits();
             if (hooks.session_changed) hooks.session_changed();
             return true;
@@ -1149,6 +1161,8 @@ struct Peer {
                     terminate_session(sess::close_auth_failed);
                 } else if (!record.has_value()) {
                     terminate_session(sess::close_revoked);
+                } else if (!data && input_sink && !input_sink->is_interactive()) {
+                    terminate_session(sess::close_paused);
                 } else if (hooks.can_admit && !hooks.can_admit()) {
                     terminate_session(hooks.ineligible_code ? hooks.ineligible_code() : sess::close_paused);
                 } else if ((record->grants & session_features) != session_grants) {
@@ -1443,6 +1457,13 @@ void Quic::pump(Socket& socket) {
         if (p->input_worker) p->input_worker->publish();
         return false;
     }), peers.end());
+}
+
+void Quic::set_smoothing(bool enabled) {
+    engine_->hooks.initial_smoothing = enabled;
+    for (auto& peer : engine_->peers) {
+        if (peer->input_worker) peer->input_worker->set_smoothing(enabled);
+    }
 }
 
 bool Quic::wait_input_idle(std::chrono::milliseconds limit) {

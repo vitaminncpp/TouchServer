@@ -17,6 +17,8 @@ constexpr std::uint32_t feature_shortcuts  = 1u << 3; // 8
 constexpr std::uint32_t feature_media      = 1u << 4; // 16
 constexpr std::uint32_t feature_clip_read  = 1u << 5; // 32
 constexpr std::uint32_t feature_clip_write = 1u << 6; // 64
+constexpr std::uint32_t feature_input      = feature_pointer | feature_buttons | feature_keyboard |
+                                             feature_shortcuts | feature_media; // 31
 constexpr std::uint32_t feature_all        = 127u;
 constexpr std::uint32_t feature_mandatory  = feature_pointer | feature_buttons; // 3
 

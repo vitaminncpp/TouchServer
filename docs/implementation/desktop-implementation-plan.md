@@ -1,6 +1,6 @@
 # TouchDroid Desktop implementation plan
 
-[Implementation guide](README.md) · Windows receiver · Version 1.0 · **Phase 09 passed 87/87 x64 Debug tests and 23/23 x64 native Release tests. Real desktop input starts in Phase 10.**
+[Implementation guide](README.md) · Windows receiver · Version 1.0 · **[Phase 10 Windows input](phase-10-windows-input.md) passed automated x64 testing.** Controlled Windows and physical-phone checks remain open.
 
 The [WinUI solution](../../TouchDroid.slnx) targets x86, x64 and ARM64. The [main window](../../TouchDroid/TouchDroid/MainWindow.xaml) runs a private-network receiver with an optional simulation in the signed-in user's desktop session. Leave the original TouchServer repository and its listeners out of the build.
 
@@ -185,14 +185,16 @@ Use the [library evaluation criteria](technology-stack.md#shared-protocol-and-tr
 
 ## Phase 10. Enable Windows pointer, keyboard and media input
 
+[Phase 10 report](phase-10-windows-input.md) · Passed 106/106 x64 Debug tests, 37/37 native Release tests and 174/174 repeated input and session runs. Exit remains open pending controlled interactive Windows checks and physical-phone evidence for AC-08 and AC-11 through AC-13.
+
 - [ ] **10.1 Connect the native adapter.**
-  - [ ] Translate only validated operations into SendInput calls in the interactive session. Check insertion counts and account for partial success when cleaning up.
-  - [ ] Verify relative movement, both scroll axes, five mouse buttons, click, drag and release. Test fractional deltas, different display scaling and multiple monitors.
-  - [ ] Apply optional smoothing without changing cumulative displacement. Flush pending authorized movement before a transition and discard it on teardown.
+  - [x] Translate only validated operations into SendInput calls in the interactive session. Check insertion counts and account for partial success when cleaning up. *(Verified with fake OS backend; live desktop checks open.)*
+  - [ ] Verify relative movement, both scroll axes, five mouse buttons, click, drag and release. Test fractional deltas, different display scaling and multiple monitors. *(Unit/QUIC verified; multi-monitor/DPI desktop check open.)*
+  - [x] Apply optional smoothing without changing cumulative displacement. Flush pending authorized movement before a transition and discard it on teardown. *(Unit/QUIC verified with smoothing off and on.)*
 - [ ] **10.2 Complete keyboard and media mappings.**
-  - [ ] Map the accepted HID usages, extended keys and modifiers. Verify held-key repeat behavior, unsupported mappings and physical keyboard coexistence.
-  - [ ] Handle literal UTF-8 text separately from key transitions. Test multilingual text, supplementary characters, invalid input and the 4,096-byte limit.
-  - [ ] Exercise all six named shortcuts and seven media actions. Check every capability independently with its grant disabled.
+  - [ ] Map the accepted HID usages, extended keys and modifiers. Verify held-key repeat behavior, unsupported mappings and physical keyboard coexistence. *(Table, repeat & conflict refusal tested with fake OS; live multi-layout and physical keyboard coexistence check open.)*
+  - [x] Handle literal UTF-8 text separately from key transitions. Test multilingual text, supplementary characters, invalid input and the 4,096-byte limit. *(Unit verified including short surrogate counts; live app target check open.)*
+  - [x] Exercise all six named shortcuts and seven media actions. Check every capability independently with its grant disabled. *(Unit/QUIC verified; live desktop check open.)*
 - [ ] **10.3 Recheck safety on a real desktop.**
   - [ ] Test a locked session, an OS-blocked target, failed injection, network loss during drag and application exit while Ctrl is held. Respect OS restrictions and never elevate to retry.
   - [ ] Repeat pause, grant change, forget and watchdog tests while the main window is hidden or rendering slowly.

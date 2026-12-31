@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "MainWindow.xaml.h"
+#include <touchdroid/windows_input.hpp>
 #include <robuffer.h>
 #include <winrt/Microsoft.UI.Xaml.Media.Imaging.h>
 #include <winrt/Windows.Networking.Connectivity.h>
@@ -83,7 +84,7 @@ namespace winrt::TouchDroid::implementation
             if (auto self = weak.get(); self && !self->exiting_ && !self->rendering_) {
                 int index = self->NetworkChoice().SelectedIndex();
                 if (index < 0 || index > 3) return;
-                self->listener_.reset();
+                self->retireListener(false);
                 self->link_ = {};
                 self->pairing_ = {};
                 self->session_ = {};
@@ -113,11 +114,27 @@ namespace winrt::TouchDroid::implementation
         }
     }
 
+    void MainWindow::rememberInputHealth(InputHealth const& health)
+    {
+        if (!health.has_failure) return;
+        inputHealth_.has_failure = true;
+        inputHealth_.unresolved_release |= health.unresolved_release;
+        inputHealth_.close_code = health.close_code;
+    }
+
+    void MainWindow::retireListener(bool paused)
+    {
+        if (!listener_) return;
+        namespace sess = touchdroid::receiver::session;
+        rememberInputHealth(listener_->stop_and_collect(paused ? sess::close_paused : sess::close_normal));
+        listener_.reset();
+    }
+
     void MainWindow::stopNetwork()
     {
         if (networkChanged_.value) NetworkInformation::NetworkStatusChanged(networkChanged_);
         networkChanged_ = {};
-        listener_.reset();
+        retireListener(false);
         pairing_ = {};
         session_ = {};
         if (!lastQrUri_.empty()) pairing::secure_clear(lastQrUri_.data(), lastQrUri_.size());
@@ -176,8 +193,7 @@ namespace winrt::TouchDroid::implementation
             return;
         }
         if (!s.profile_ready || s.paused || s.locked || s.stopped || suspended_) {
-            if (listener_ && (s.paused || s.locked || suspended_)) listener_->stop_for_pause();
-            listener_.reset();
+            retireListener(s.paused || s.locked || suspended_);
             link_ = {};
             pairing_ = {};
             session_ = {};
@@ -186,13 +202,20 @@ namespace winrt::TouchDroid::implementation
         }
         if (!listener_) {
             auto queue = DispatcherQueue();
+            SessionConfig cfg;
+            cfg.implemented_features = touchdroid::receiver::session::feature_input; // 31; clipboard bits 32/64 stay clear.
+            cfg.initial_smoothing = smoothing_;
+            cfg.input_sink_factory = [](std::uint64_t) {
+                return std::make_unique<WindowsInputSink>(real_windows_backend());
+            };
             listener_ = std::make_unique<Listener>(profile_, [weak = get_weak(), queue] {
                 queue.TryEnqueue([weak] {
                     if (auto self = weak.get(); self && !self->exiting_) self->render();
                 });
-            });
+            }, std::move(cfg));
         }
         auto latest = listener_->snapshot();
+        rememberInputHealth(listener_->input_health());
         if (latest.generation != link_.generation) host_->apply(Command::offline);
         link_ = std::move(latest);
         pairing_ = listener_->pairing_snapshot();

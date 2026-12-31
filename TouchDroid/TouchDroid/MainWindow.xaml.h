@@ -38,6 +38,8 @@ namespace winrt::TouchDroid::implementation
         void bindNetwork();
         void refreshNetwork();
         void syncNetwork();
+        void rememberInputHealth(touchdroid::windows::InputHealth const& health);
+        void retireListener(bool paused);
         void renderNetwork();
         void renderPairing();
         void toggleLivePairing();
@@ -49,6 +51,7 @@ namespace winrt::TouchDroid::implementation
         touchdroid::windows::Link link_;
         touchdroid::windows::PairingView pairing_;
         touchdroid::receiver::SessionView session_;
+        touchdroid::windows::InputHealth inputHealth_{};
         std::array<Microsoft::UI::Xaml::Controls::CheckBox, 7> approvalGrants_;
         std::uint64_t lastApprovalAttempt_{};
         std::string lastQrUri_;

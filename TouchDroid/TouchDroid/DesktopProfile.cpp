@@ -166,8 +166,10 @@ namespace winrt::TouchDroid::implementation
         Renew().IsEnabled(!profileBusy_ && profile_ && !profileFailed_);
         Fingerprint().Text(profileBusy_ ? hstring(L"Checking local identity") :
             profile_ ? fingerprint(profile_->device_id()) : hstring(L"Unavailable"));
-        ProfileNotice().IsOpen(!profileBusy_ && (!state.profile_ready || peerStorageError_));
+        ProfileNotice().IsOpen(!profileBusy_ && (!state.profile_ready || peerStorageError_ || inputHealth_.has_failure));
         ProfileNotice().Message(preferenceFailed_ ? L"Could not access local settings. Check your Windows profile and restart." :
+            inputHealth_.unresolved_release ? L"Remote input could not be completely released. Check for stuck keys or mouse buttons before resuming." :
+            inputHealth_.has_failure ? L"Remote input stopped after a Windows injection failure. No commands were replayed." :
             peerStorageError_ ? L"Could not save changes to this paired device. Access remains blocked until the change succeeds." :
             profileFailed_ ? L"The identity or paired devices could not be loaded or saved. Check the Windows profile before restarting. No identity was replaced." :
             L"Certificate outside its validity period. Check the clock or renew the certificate in Settings.");

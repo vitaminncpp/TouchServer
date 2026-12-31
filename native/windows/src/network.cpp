@@ -381,6 +381,9 @@ struct Listener::Worker {
     std::vector<PeerCommand> do_peer_cmds;
     std::optional<ApprovalRequest> req_approve;
     std::optional<std::uint64_t> req_deny;
+    bool req_smoothing_changed{};
+    bool req_smoothing{};
+    InputHealth current_input_health{};
     bool last_open_ok{};
     bool last_approve_ok{};
     std::uint64_t command_seq{}, handled_seq{};
@@ -394,6 +397,7 @@ struct Listener::Worker {
            std::shared_ptr<Platform> environment, SessionConfig cfg)
         : profile(std::move(p)), notify(std::move(callback)),
           platform(std::move(environment)), session_config(std::move(cfg)),
+          req_smoothing(session_config.initial_smoothing),
           thread([this] { run(); }) {}
     void request_stop(std::uint64_t code) {
         {
@@ -406,7 +410,7 @@ struct Listener::Worker {
     }
     ~Worker() {
         request_stop(receiver::session::close_normal);
-        thread.join();
+        if (thread.joinable()) thread.join();
     }
 
     static bool same_session(receiver::SessionView const& a, receiver::SessionView const& b) noexcept {
@@ -499,7 +503,7 @@ struct Listener::Worker {
         };
 
         for (;;) {
-            bool forced{}, changed{}, do_open{}, do_close{};
+            bool forced{}, changed{}, do_open{}, do_close{}, do_smoothing_changed{}, do_smoothing{};
             std::uint64_t batch_seq{};
             std::optional<ApprovalRequest> do_approve;
             std::optional<std::uint64_t> do_deny;
@@ -507,6 +511,7 @@ struct Listener::Worker {
                 std::unique_lock lock(mutex);
                 wake.wait_for(lock, service ? 10ms : 250ms, [&] {
                     return stop || recheck || req_open || req_close ||
+                        req_smoothing_changed ||
                         req_disconnect.has_value() || !req_peer_cmds.empty() ||
                         req_approve.has_value() || req_deny.has_value() ||
                         (steady_clock::now() < open_until) != legacy_pairing ||
@@ -526,6 +531,8 @@ struct Listener::Worker {
                 forced = std::exchange(recheck, false);
                 do_open = std::exchange(req_open, false);
                 do_close = std::exchange(req_close, false);
+                do_smoothing_changed = std::exchange(req_smoothing_changed, false);
+                do_smoothing = req_smoothing;
                 do_disconnect = std::exchange(req_disconnect, std::nullopt);
                 do_peer_cmds = std::exchange(req_peer_cmds, {});
                 do_approve = std::exchange(req_approve, std::nullopt);
@@ -576,15 +583,28 @@ struct Listener::Worker {
                                 Quic::ControlHooks hooks;
                                 hooks.implemented_features = session_config.implemented_features;
                                 hooks.network_generation = status.generation;
+                                hooks.initial_smoothing = do_smoothing;
                                 hooks.session_changed = [&] { session_dirty = true; };
                                 hooks.on_simulated_input = session_config.on_simulated_input;
                                 hooks.on_release_owned = session_config.on_release_owned;
                                 hooks.on_cancel_clipboard = session_config.on_cancel_clipboard;
                                 hooks.input_sink_factory = session_config.input_sink_factory;
+                                hooks.on_input_failure = [this](bool unresolved, std::uint64_t code) {
+                                    {
+                                        std::lock_guard lock(mutex);
+                                        current_input_health.has_failure = true;
+                                        if (unresolved) current_input_health.unresolved_release = true;
+                                        current_input_health.close_code = code;
+                                    }
+                                    if (session_config.on_input_failure)
+                                        session_config.on_input_failure(unresolved, code);
+                                    if (notify) notify();
+                                };
                                 hooks.input_cancelled = [this](Profile::Id const& pin)
                                         -> std::optional<std::uint64_t> {
                                     std::lock_guard lock(mutex);
                                     if (stop) return stop_code;
+                                    if (recheck) return receiver::session::close_paused;
                                     if (do_disconnect) return do_disconnect;
                                     if (req_disconnect) return req_disconnect;
                                     for (auto const* batch : {&do_peer_cmds, &req_peer_cmds}) {
@@ -604,6 +624,11 @@ struct Listener::Worker {
                             }
                         }
                     }
+                }
+
+                // Publish CursorSmoothing updates immediately without waiting for UI repaint.
+                if (do_smoothing_changed && service) {
+                    service->set_smoothing(do_smoothing);
                 }
 
                 // Process explicit local session and peer commands synchronously on the worker.
@@ -767,12 +792,22 @@ struct Listener::Worker {
 Listener::Listener(std::shared_ptr<Profile> profile, std::function<void()> callback)
     : Listener(std::move(profile), std::move(callback), std::make_shared<Platform>(), SessionConfig{}) {}
 Listener::Listener(std::shared_ptr<Profile> profile, std::function<void()> callback,
+                   SessionConfig config)
+    : Listener(std::move(profile), std::move(callback), std::make_shared<Platform>(), std::move(config)) {}
+Listener::Listener(std::shared_ptr<Profile> profile, std::function<void()> callback,
                    std::shared_ptr<Platform> platform, SessionConfig config)
     : worker_(std::make_unique<Worker>(std::move(profile), std::move(callback),
                                        std::move(platform), std::move(config))) {}
 Listener::~Listener() = default;
+InputHealth Listener::stop_and_collect(std::uint64_t code) {
+    worker_->request_stop(code);
+    // Do not hold the listener mutex. The input worker publishes release
+    // failures under it while the network thread tears down its peers.
+    if (worker_->thread.joinable()) worker_->thread.join();
+    return input_health();
+}
 void Listener::stop_for_pause() {
-    worker_->request_stop(receiver::session::close_paused);
+    stop_and_collect(receiver::session::close_paused);
 }
 Link Listener::snapshot() const {
     std::lock_guard lock(worker_->mutex);
@@ -854,6 +889,16 @@ void Listener::advertise(unsigned long long generation, int remaining_seconds, b
     }
     worker_->busy = busy;
     worker_->wake.notify_one();
+}
+void Listener::set_smoothing(bool enabled) {
+    std::lock_guard lock(worker_->mutex);
+    worker_->req_smoothing = enabled;
+    worker_->req_smoothing_changed = true;
+    worker_->wake.notify_all();
+}
+InputHealth Listener::input_health() const {
+    std::lock_guard lock(worker_->mutex);
+    return worker_->current_input_health;
 }
 void Listener::refresh() {
     std::lock_guard lock(worker_->mutex);
